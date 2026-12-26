@@ -8,6 +8,7 @@ namespace MoaPlay;
 public partial class App : Application
 {
     Mutex? instance;
+    internal const string InstanceName = @"Local\MoaPlay.Library.1";
     // Launch the same executable with no old media arguments or working directory.
     internal static System.Diagnostics.ProcessStartInfo RestartCommand() =>
         new(Environment.ProcessPath ?? throw new IOException())
@@ -20,6 +21,11 @@ public partial class App : Application
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         try
         {
+            if (e.Args.Length > 0 && e.Args[0] == "--install-update")
+            {
+                Shutdown(UpdateInstaller.Worker(e.Args));
+                return;
+            }
 #if AUDIT
             UiAudit.Configure(e.Args);
             if (Environment.GetEnvironmentVariable("MOAPLAY_VERIFY_RESTART") is { Length: > 0 } expected)
@@ -36,6 +42,11 @@ public partial class App : Application
                 return;
             }
 #if AUDIT
+            if (e.Args.Contains("--update-check"))
+            {
+                UiAudit.UpdateRun(this);
+                return;
+            }
             if (e.Args.Contains("--data-check"))
             {
                 UiAudit.DataRun(this);
@@ -77,7 +88,7 @@ public partial class App : Application
                 return;
             }
 #endif
-            instance = new Mutex(true, @"Local\MoaPlay.Library.1", out bool first);
+            instance = new Mutex(true, InstanceName, out bool first);
             if (!first)
             {
                 MessageBox.Show("모아플레이가 이미 실행 중입니다. 열려 있는 창에서 영상을 추가하세요.", "모아플레이");
@@ -92,7 +103,9 @@ public partial class App : Application
             main.Closed += (_, _) =>
             {
                 library.Dispose();
-                if (main.RestartRequired)
+                if (main.PendingInstall is { } install)
+                    install.Commit();
+                else if (main.RestartRequired)
                 {
                     // Do not pass startup arguments (they may contain the original
                     // media folders). The replacement process gets a fresh library.
@@ -110,6 +123,7 @@ public partial class App : Application
                 Shutdown();
             };
             main.Show();
+            UpdateInstaller.Started();
             string[] paths = e.Args.Where(x => Directory.Exists(x) || File.Exists(x) && Scanner.Video(x)).ToArray();
             if (paths.Length != 0)
                 main.Dispatcher.BeginInvoke(() => main.Add(paths));

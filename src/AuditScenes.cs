@@ -51,6 +51,7 @@ public static partial class UiAudit
         try
         {
             Paths.Init();
+            await CheckExtendedPlayback();
             db = new Library();
             db.Settings.AutoCatalog = false;
             db.Settings.Preview = false;
@@ -86,6 +87,22 @@ public static partial class UiAudit
             db?.Dispose();
             app.Shutdown(code);
         }
+    }
+    static async Task CheckExtendedPlayback()
+    {
+        string dir = Path.Combine(outdir, "긴 재생 경로");
+        while (dir.Length < 264) dir = Path.Combine(dir, "경로에 공백이 있는 영상 폴더");
+        Directory.CreateDirectory(dir);
+        string movie = Path.Combine(dir, "기차.mp4"), sub = Path.Combine(dir, "기차.ko.srt");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Sample", "바다로 가는 기차.mp4"), movie);
+        File.WriteAllText(sub, "1\n00:00:00,000 --> 00:00:02,000\n바다로 가는 기차\n");
+        var prefix = Player.NativePath(movie);
+        Check(prefix == Player.NativePath(prefix) && Player.NativePath(@"\\host\share\" + new string('x', 250) + ".srt")
+            .StartsWith(@"\\?\UNC\host\share\", StringComparison.Ordinal), "extended path and UNC format");
+        using var player = new Player(0, true);
+        player.Open(movie, 0, true);
+        await Until(() => { player.Pump(); return player.Loaded; }, "play video with extended Windows path");
+        Check(player.SelectSubs(sub) && player.Get("sid") is not "" and not "auto" and not "no", "select long external subtitle path");
     }
     sealed class RightAt(double x) : MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right), ITestSeekPoint
     {

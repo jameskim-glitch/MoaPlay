@@ -152,6 +152,16 @@ public sealed class Player : IDisposable
         }
         finally { foreach (var ptr in list) if (ptr != 0) Marshal.FreeCoTaskMem(ptr); }
     }
+    // .NET can see extended paths that the native media engine may otherwise
+    // fail to open. Keep the ordinary path in the library and UI.
+    internal static string NativePath(string path)
+    {
+        if (path.Length < 260 || !Path.IsPathFullyQualified(path) ||
+            path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal))
+            return path;
+        var full = Path.GetFullPath(path);
+        return full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
+    }
     public void Open(string path, double start, bool pause = false)
     {
         if (!Path.IsPathFullyQualified(path) || !File.Exists(path))
@@ -159,7 +169,7 @@ public sealed class Player : IDisposable
         Loaded = false;
         Error = "";
         Paused = pause;
-        if (!Command("loadfile", path, "replace", "-1", "start=" + Media.Num(Math.Max(0, start))))
+        if (!Command("loadfile", NativePath(path), "replace", "-1", "start=" + Media.Num(Math.Max(0, start))))
             throw new IOException("영상 재생을 시작하지 못했습니다.");
     }
     public void Pump()
@@ -188,7 +198,7 @@ public sealed class Player : IDisposable
                 Command("sub-remove", Get($"track-list/{i}/id"));
         Set("sub-visibility", "yes");
         Set("sub-delay", Media.Num(delay));
-        return Command("sub-add", path, "select");
+        return Command("sub-add", NativePath(path), "select");
     }
     public void Dispose()
     {

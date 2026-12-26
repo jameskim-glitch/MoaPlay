@@ -392,6 +392,7 @@ public sealed class Preferences
         get; set;
     }
     public bool AutoCatalog { get; set; } = true;
+    public bool AutoUpdates { get; set; } = true;
     public bool LocalizeCatalog { get; set; } = true;
     public Dictionary<string, string> WordRules { get; set; } = new(StringComparer.Ordinal);
     public bool AutoProfiles { get; set; } = true;

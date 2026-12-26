@@ -33,9 +33,9 @@ if($RunChecks){
             $qa=New-Item -ItemType Directory -Path (Join-Path (Split-Path -Parent (Split-Path -Parent $out)) 'qa') -Force
             Copy-Item -LiteralPath $fixture -Destination $qa.FullName
         }
-        foreach($suite in @('data','films','people','catalog','seek','scenes','ui')){
+        foreach($suite in @('update','data','films','people','catalog','seek','scenes','ui')){
             $env:MOAPLAY_TEST_ROOT=Join-Path (Split-Path -Parent $out) "checks-$suite"
-            $testOption=if($suite -eq 'data'){'--data-check'}elseif($suite -eq 'scenes'){'--scene-check'}elseif($suite -eq 'seek'){'--seek-check'}elseif($suite -eq 'films'){'--films-check'}elseif($suite -eq 'people'){'--people-check'}elseif($suite -eq 'catalog'){'--catalog-check'}else{'--ui-test'}
+            $testOption=if($suite -eq 'scenes'){'--scene-check'}elseif($suite -eq 'ui'){'--ui-test'}else{"--$suite-check"}
             $test=Start-Process -FilePath (Join-Path $out 'MoaPlay.exe') -WorkingDirectory $out -ArgumentList $testOption -PassThru -WindowStyle Hidden
             if(-not $test.WaitForExit(300000)){throw "Test timed out. PID $($test.Id)"}
             $log=Join-Path $env:MOAPLAY_TEST_ROOT 'audit.log'

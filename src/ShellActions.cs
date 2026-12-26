@@ -213,6 +213,7 @@ public partial class Shell
     internal void Settings()
     {
         var w = new Sheet(this, "설정 및 백업", 568);
+        UpdateSettingsRow(w);
         var manage = w.Body.Put(GridOf("* a").Space(0, 0, 0, 15));
         manage.Put(Col(Txt("개인정보 및 데이터 관리", 15, White, true),
             Txt("시청 기록, 이미지, 백업 정리와 전체 초기화", 13, Soft).Space(0, 5)));
@@ -260,7 +261,7 @@ public partial class Shell
         w.Body.Put(Txt("백업에 작품 정보, 북마크와 구간, 배우 프로필과 활동명 연결, 이미지와 앱에서 만든 자막을 포함합니다. 영상 원본과 외부 파일은 직접 보관하세요.", 13, Soft, false, true).Space(0, 10));
         w.Body.Put(Row(ActionBtn("download", "백업 저장", () => SaveBackup(w)).Space(0, 0, 6), ActionBtn("refresh", "백업 복원", () => RestoreBackup(w)).Space(0, 0, 6), ActionBtn("folder", "데이터 폴더", () => Reveal(Paths.Root))).Space(0, 13));
         var footer = w.Body.Put(GridOf("* a").Space(0, 16));
-        footer.Put(Txt("MoaPlay 1.6.0   ·   Windows x64", 12, Dim));
+        footer.Put(Txt($"MoaPlay {UpdateFeed.Installed}   ·   Windows x64", 12, Dim));
         footer.Put(Btn("사용 안내   F1", Help, "ghost", null, 30), 1);
         w.Option("닫기");
         w.Option("설정 저장", () =>
@@ -282,7 +283,7 @@ public partial class Shell
             w.Finish();
         }, true);
         w.ShowDialog();
-        if (RestartRequired)
+        if (RestartRequired || PendingInstall != null)
         {
             Close();
             return;

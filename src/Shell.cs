@@ -45,7 +45,7 @@ public partial class Shell : FrameWindow
     bool suppress, ready, closing;
     internal bool RestartRequired { get; private set; }
     internal bool MaintenanceActive { get; private set; }
-    internal bool CanMaintain => !closing && !RestartRequired && importing == null && !Jobs.Busy && !CatalogJobs.Busy;
+    internal bool CanMaintain => !closing && !RestartRequired && PendingInstall == null && importing == null && !Jobs.Busy && !CatalogJobs.Busy;
     int page;
     internal List<Movie> VisibleItems = [];
     internal List<BookmarkEntry> VisibleBookmarks = [];
@@ -118,6 +118,7 @@ public partial class Shell : FrameWindow
         var foot = side.Put(Col().Space(13, 0, 13, 14), 0, 1);
         foot.Put(Rule().Space(9, 10, 9, 10));
         BuildStoreButton(foot);
+        SetupUpdates(foot);
         var rescan = foot.Put(ActionBtn("refresh", "다시 스캔", Rescan, "ghost", 39));
         rescan.HorizontalContentAlignment = HorizontalAlignment.Left;
         var settings = foot.Put(ActionBtn("settings", "설정 및 백업", Settings, "ghost", 39));
@@ -203,6 +204,7 @@ public partial class Shell : FrameWindow
                 return;
             }
             closing = true;
+            StopUpdates();
             importing?.Cancel();
             Jobs.Cancel();
             CatalogJobs.Cancel();

@@ -2,24 +2,38 @@
 
 Windows PC에 저장한 영상을 한곳에서 찾고 재생하는 한국어 데스크톱 앱입니다. 좋아하는 장면을 북마크하면 해당 시점의 썸네일이 생깁니다. 썸네일을 누르면 저장한 장면부터 바로 재생됩니다. 별도 서버 없이 실행되며, 음성 인식과 자막 번역은 내 PC에서 처리합니다.
 
-[**Windows x64 다운로드**](https://github.com/jameskim-glitch/MoaPlay/releases) · [데이터 관리](#데이터-관리와-백업) · [북마크 화면](Guide/scene-library.png) · [빌드 및 테스트](BUILD.md)
+[**Windows x64 다운로드**](https://github.com/jameskim-glitch/MoaPlay/releases) · [업데이트](#업데이트) · [데이터 관리](#데이터-관리와-백업) · [북마크 화면](Guide/scene-library.png) · [빌드 및 테스트](BUILD.md)
 
 ![모아플레이에서 같은 영상의 네 장면을 각각 북마크한 모습](Guide/scene-cards.png)
 
 ## 처음 실행하기
 
-[1.6.0 릴리스](https://github.com/jameskim-glitch/MoaPlay/releases/tag/v1.6.0)에서 아래 두 파일을 받으세요. 한국어 번역 기능이 필요 없다면 앱만 받아도 됩니다.
+[1.7.0 릴리스](https://github.com/jameskim-glitch/MoaPlay/releases/tag/v1.7.0)에서 아래 두 파일을 받으세요. 한국어 번역 기능이 필요 없다면 앱만 받아도 됩니다.
 
 | 파일 | 포함된 기능 |
 | --- | --- |
-| [MoaPlay-1.6.0-win-x64-app.zip](https://github.com/jameskim-glitch/MoaPlay/releases/download/v1.6.0/MoaPlay-1.6.0-win-x64-app.zip) | 재생기, 라이브러리, 원어 자동 자막, 일본어 예제 영상, 사용설명서 |
-| [MoaPlay-1.6.0-translation.zip](https://github.com/jameskim-glitch/MoaPlay/releases/download/v1.6.0/MoaPlay-1.6.0-translation.zip) | 일본어·영어·중국어의 한국어 번역에 사용하는 모델 |
+| [MoaPlay-1.7.0-win-x64-app.zip](https://github.com/jameskim-glitch/MoaPlay/releases/download/v1.7.0/MoaPlay-1.7.0-win-x64-app.zip) | 재생기, 라이브러리, 원어 자동 자막, 일본어 예제 영상, 사용설명서 |
+| [MoaPlay-1.7.0-translation.zip](https://github.com/jameskim-glitch/MoaPlay/releases/download/v1.7.0/MoaPlay-1.7.0-translation.zip) | 일본어·영어·중국어의 한국어 번역에 사용하는 모델 |
 
-1. 두 ZIP의 압축을 **같은 위치**에 풉니다. 두 파일 안의 `MoaPlay-1.6.0` 폴더가 하나로 합쳐져야 합니다.
-2. `MoaPlay-1.6.0`을 열고 `MoaPlay.exe`를 실행합니다. `Engine`과 `runtimes` 폴더는 실행 파일 옆에 그대로 두세요.
+1. 두 ZIP의 압축을 **같은 위치**에 풉니다. 두 파일 안의 `MoaPlay-1.7.0` 폴더가 하나로 합쳐져야 합니다.
+2. `MoaPlay-1.7.0`을 열고 `MoaPlay.exe`를 실행합니다. `Engine`과 `runtimes` 폴더는 실행 파일 옆에 그대로 두세요.
 3. **파일 추가** 또는 **폴더 추가**로 영상을 등록합니다. 예제로 시작하려면 빈 라이브러리에서 **일본어 자막 예제 추가**를 선택하세요.
 
-기존 사용자는 이전 버전을 종료하고 새 폴더에서 실행하세요. 같은 Windows 계정에서는 기존 라이브러리가 열립니다. 1.5.1의 번역 모델을 사용 중이라면 이전 `Engine` 폴더에서 `Tri-1.8B-Translation.Q6_K.gguf` 파일만 새 버전의 같은 위치로 복사해도 됩니다.
+## 업데이트
+
+**1.6.0 사용자**는 한 번만 [1.6.0 → 1.7.0 업그레이드 ZIP](https://github.com/jameskim-glitch/MoaPlay/releases/download/v1.7.0/MoaPlay-1.6.0-to-1.7.0-win-x64.zip)을 받으세요. 모아플레이를 종료하고 기존 **MoaPlay.exe가 있는 폴더**에 압축을 풀어 같은 이름의 파일을 덮어씁니다. 다시 실행한 뒤 **설정 및 백업**에서 버전이 1.7.0인지 확인하세요. 재생 엔진과 음성·번역 모델은 기존 파일을 그대로 사용합니다. 업그레이드 ZIP만 새 폴더에 풀면 실행에 필요한 엔진이 없습니다.
+
+1.5.1 이하에서는 새 설치용 앱 ZIP을 풀고 새 폴더의 실행 파일을 사용하세요. 같은 Windows 계정에서는 기존 라이브러리가 열립니다. 이전 번역 모델을 계속 쓰려면 `Engine/Tri-1.8B-Translation.Q6_K.gguf`를 새 폴더의 같은 위치에 복사하세요.
+
+**1.7.0부터** 앱을 열 때와 실행 중 12시간마다 GitHub의 최신 정식 릴리스를 확인합니다. 네트워크 연결이 없어도 앱을 계속 쓸 수 있습니다.
+
+1. 왼쪽에 버전 번호가 표시된 **업데이트** 버튼을 누르거나 **설정 및 백업 → 앱 업데이트 → 업데이트 확인**을 엽니다. 이 창에서 자동 확인을 끄면 수동으로만 확인합니다.
+2. 새 버전이 있으면 설치된 파일과 대조합니다. 바뀌거나 누락된 파일과 받을 용량을 확인하세요. 설치하지 않은 번역 모델은 추가하지 않습니다.
+3. 설정을 먼저 저장하고 진행 중인 스캔, 자막 생성과 작품 정보 조회를 마치세요. **다운로드 후 다시 시작**을 눌러 확인하면 필요한 파일만 받고 검증한 뒤 앱이 다시 열립니다. 다운로드 중에는 **중지**할 수 있습니다.
+
+![모아플레이의 현재 버전과 자동 확인 설정](Guide/app-update.png)
+
+업데이트에는 쓰기 가능한 로컬 설치 폴더가 필요합니다. GitHub에 등록된 목록의 SHA-256과 받는 파일별 내용 및 크기를 확인합니다. 전송 중 손상이나 예상과 다른 응답이 발견되면 설치를 중단합니다. 교체에 실패하면 이전 파일로 되돌립니다. 기존 영상, 외부 자막, 보관함과 백업은 교체 대상에서 제외합니다. 릴리스에 업데이트 목록이 없거나 네트워크가 부분 다운로드를 지원하지 않으면 **GitHub 릴리스 보기**에서 전체 설치 안내를 확인하세요.
 
 > **온라인 조회 설정**
 >
@@ -79,14 +93,14 @@ Windows PC에 저장한 영상을 한곳에서 찾고 재생하는 한국어 데
 
 ### 저장 위치와 온라인 조회
 
-기본 저장 위치는 `%LOCALAPPDATA%\MoaPlay`입니다. **설정 및 백업**에서 라이브러리를 백업하고 복원할 수 있습니다. 온라인 작품 조회에는 품번에서 만든 상품 번호, 프로필과 출연작 조회에는 배우 번호가 사용됩니다. 영상과 음성 파일은 이 과정에서 업로드하지 않습니다. 화면 예시는 테스트용으로 만든 가상 자료입니다.
+기본 저장 위치는 `%LOCALAPPDATA%\MoaPlay`입니다. **설정 및 백업**에서 라이브러리를 백업하고 복원할 수 있습니다. 업데이트 확인은 GitHub에 앱 이름과 버전을 담은 요청을 보냅니다. 라이브러리와 파일 경로는 전송하지 않습니다. 온라인 작품 조회에는 품번에서 만든 상품 번호, 프로필과 출연작 조회에는 배우 번호가 사용됩니다. 영상과 음성 파일은 이 과정에서 업로드하지 않습니다. 화면 예시는 테스트용으로 만든 가상 자료입니다.
 
 ## 개발과 외부 구성 요소
 
-Windows x64, .NET 10 SDK와 PowerShell 7에서 빌드할 수 있습니다. 릴리스의 두 파일을 먼저 풀고 아래 예시의 경로를 실제 배포 폴더에 맞춰 바꾸세요.
+Windows x64, .NET 10 SDK와 PowerShell 7에서 빌드할 수 있습니다. 릴리스의 앱 ZIP과 번역 모델 ZIP을 같은 위치에 풀고 아래 예시의 경로를 실제 배포 폴더에 맞춰 바꾸세요.
 
 ```powershell
-.\Build.ps1 -ReleaseFolder "D:\Apps\MoaPlay-1.6.0" -RunChecks
+.\Build.ps1 -ReleaseFolder "D:\Apps\MoaPlay-1.7.0" -RunChecks
 ```
 
 일반 실행 파일을 만들 때는 `-RunChecks`를 생략하세요. [빌드 안내](BUILD.md)에 소스 구조 및 테스트 방법을 정리했습니다. 재생 엔진, 음성 인식 및 번역 모델, 글꼴 등의 출처와 이용 조건은 [외부 구성 요소 고지](Licenses/NOTICE.txt)와 [라이선스 폴더](Licenses/)에 있습니다.

@@ -63,7 +63,7 @@ internal sealed partial class Fanza : IProductSource, IProfileSource, IFilmSourc
             if (payload == null && !Artwork.Allowed(url))
                 throw new InvalidDataException("공식 이미지 주소가 아닙니다.");
             using var request = new HttpRequestMessage(payload == null ? HttpMethod.Get : HttpMethod.Post, url);
-            request.Headers.UserAgent.ParseAdd("MoaPlay/1.6.0");
+            request.Headers.UserAgent.ParseAdd("MoaPlay/" + UpdateFeed.Installed);
             request.Headers.AcceptLanguage.ParseAdd("ja-JP, ja;q=0.9");
             request.Headers.Accept.ParseAdd(payload == null ? "image/jpeg, image/png" : "application/json");
             if (payload != null)
