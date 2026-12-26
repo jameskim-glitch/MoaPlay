@@ -22,7 +22,7 @@ public static partial class UiAudit
         if (p.ExitCode != 0)
             throw new InvalidOperationException("Fixture failed " + p.ExitCode);
     }
-    static async Task<Movie> SceneFilm()
+    static async Task<Movie> SceneFilm(Library db)
     {
         string example = Path.Combine(AppContext.BaseDirectory, "Sample", "바다로 가는 기차.mp4");
         string file = Path.Combine(outdir, "바다로 가는 기차.mkv");
@@ -32,7 +32,7 @@ public static partial class UiAudit
         var film = new Movie { FilePath = file, Title = "바다로 가는 기차", Actors = ["모리 하나", "서현"], Tags = ["여행", "기차"], Favorite = true, Rating = 4 };
         Cue[] ko = [new(.4, 1.4, "안녕하세요."), new(2, 4.1, "오늘은 기차로 바다에 갑니다."), new(5, 7.25, "다음 역에서 내리세요.")];
         Cue[] ja = [new(.4, 1.4, "おはようございます。"), new(2, 4.1, "今日は電車で海に行きます。"), new(5, 7.25, "次の駅で降りてください。")];
-        string first = Subs.SaveCopy(film, ja, "ja"), second = Subs.SaveCopy(film, ko, "ko");
+        string first = db.SaveCaptionCopy(film, ja, "ja"), second = db.SaveCaptionCopy(film, ko, "ko");
         film.Attach("일본어 원문", first);
         film.Attach("한국어 번역", second, first);
         return film;
@@ -55,7 +55,7 @@ public static partial class UiAudit
             db.Settings.AutoCatalog = false;
             db.Settings.Preview = false;
             db.Settings.TimelinePreview = true;
-            var film = await SceneFilm();
+            var film = await SceneFilm(db);
             db.Import([film]);
             shell = new Shell(db);
             Hide(shell);

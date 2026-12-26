@@ -370,7 +370,7 @@ public partial class Viewer
         }
         try
         {
-            string target = Subs.SaveCopy(Movie, cues, "edit");
+            string target = Db.SaveCaptionCopy(Movie, cues, "edit");
             double delay = Movie.SubDelay;
             string? source = newTrack ? null : Movie.Tracks.FirstOrDefault(t => t.File == loadedPath)?.SourceFile;
             Movie.Attach("직접 편집   ·   " + DateTime.Now.ToString("MM/dd HH:mm:ss"), target, source);

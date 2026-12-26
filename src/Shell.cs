@@ -43,6 +43,9 @@ public partial class Shell : FrameWindow
     string browse = "", personKey = "", actorChoice = "", tagChoice = "", folderChoice = "";
     internal Section Scope = Section.All;
     bool suppress, ready, closing;
+    internal bool RestartRequired { get; private set; }
+    internal bool MaintenanceActive { get; private set; }
+    internal bool CanMaintain => !closing && !RestartRequired && importing == null && !Jobs.Busy && !CatalogJobs.Busy;
     int page;
     internal List<Movie> VisibleItems = [];
     internal List<BookmarkEntry> VisibleBookmarks = [];
@@ -189,6 +192,11 @@ public partial class Shell : FrameWindow
         Loaded += (_, _) => { ready = true; Refresh(); };
         Closing += (_, e) =>
         {
+            if (MaintenanceActive)
+            {
+                e.Cancel = true;
+                return;
+            }
             if ((Jobs.Busy || CatalogJobs.Busy || importing != null) && !Sheet.Confirm(this, "진행 중인 작업 중지", "현재 작업을 중지하고 모아플레이를 종료할까요? 이미 저장한 자막과 작품 정보는 유지됩니다.", "중지 후 종료"))
             {
                 e.Cancel = true;
@@ -200,7 +208,7 @@ public partial class Shell : FrameWindow
             CatalogJobs.Cancel();
             storeRefresh.Stop();
             tilesLife.Cancel();
-            Db.SaveSettings();
+            if (!RestartRequired) Db.SaveSettings();
             searchDelay.Stop();
             resizeDelay.Stop();
             noticeDelay.Stop();

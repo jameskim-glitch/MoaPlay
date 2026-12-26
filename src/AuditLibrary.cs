@@ -83,7 +83,7 @@ public static partial class UiAudit
             item.Favorite = true;
             item.Resume = 4.5;
             item.Edited = true;
-            string sub = Subs.SaveCopy(item, [new(1, 3, "시험 자막")], "ko");
+            string sub = db.SaveCaptionCopy(item, [new(1, 3, "시험 자막")], "ko");
             item.Attach("한국어", sub);
             db.Save(item);
             shell.Add([folder], true);
@@ -195,7 +195,7 @@ public static partial class UiAudit
             Paths.Init();
             using (var restored = new Library())
             {
-                restored.Restore(Archive.Load(zip, true));
+                restored.Restore(Archive.Load(zip, restored));
                 var v = restored.Items.First(m => m.Key == selected.Key);
                 var photoWork = restored.Items.First(m => m.Key == second.Key).Online!;
                 Check(v.HasTag("청춘물") && v.HasTag("다시 보기") && !restored.FindMovie(second.Key)!.HasTag("풍경") && v.HasTag("풍경"), "portable genre aliases, manual and hidden tags");

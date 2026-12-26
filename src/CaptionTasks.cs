@@ -46,7 +46,7 @@ public sealed class CaptionTasks(Library db)
         void SaveTrack(IEnumerable<Cue> cues, string text, string lang)
         {
             var m = Target();
-            string file = Subs.SaveCopy(m, cues, lang);
+            string file = db.SaveCaptionCopy(m, cues, lang);
             string active = m.Subtitle;
             bool hidden = m.SubHidden;
             double delay = m.SubDelay;

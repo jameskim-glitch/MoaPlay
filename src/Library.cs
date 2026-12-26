@@ -18,6 +18,18 @@ public static class Paths
     public static string Root = DataRoot();
     public static string Tools = Path.Combine(AppContext.BaseDirectory, "Engine");
     public static string Db => Path.Combine(Root, "library.sqlite");
+    internal static string ConnectionString(string path, int timeout = 30)
+    {
+        var options = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, DefaultTimeout = timeout };
+        // Leave room for SQLite's WAL and journal suffixes in a custom profile.
+        if (Path.IsPathFullyQualified(path) && path.Length >= 240)
+        {
+            options.Vfs = "win32-longpath";
+            if (char.IsAsciiLetter(path[0]) && path[1] == ':')
+                options.DataSource = @"\\?\" + Path.GetFullPath(path);
+        }
+        return options.ToString();
+    }
     public static string Cache => Path.Combine(Root, "Thumbnails");
     public static string Jackets => Path.Combine(Root, "Covers");
     public static string Captions => Path.Combine(Root, "Subtitles");
@@ -407,7 +419,8 @@ public sealed partial class Library : IDisposable
     public Library()
     {
         Paths.Init();
-        db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Paths.Db, Pooling = false }.ToString());
+        bool existing = File.Exists(Paths.Db);
+        db = new SqliteConnection(Paths.ConnectionString(Paths.Db));
         db.Open();
         Run("""
         PRAGMA journal_mode=WAL;
@@ -415,6 +428,8 @@ public sealed partial class Library : IDisposable
         PRAGMA busy_timeout=5000;
         CREATE TABLE IF NOT EXISTS items (k TEXT PRIMARY KEY, path TEXT NOT NULL COLLATE NOCASE UNIQUE, doc TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS preferences (k TEXT PRIMARY KEY,doc TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS backup_exports (path TEXT PRIMARY KEY COLLATE NOCASE, bytes INTEGER NOT NULL, stamp INTEGER NOT NULL, digest TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS caption_copies (name TEXT PRIMARY KEY COLLATE NOCASE, digest TEXT NOT NULL);
         """);
         using var cmd = db.CreateCommand();
         cmd.CommandText = "SELECT doc FROM preferences WHERE k='main'";
@@ -440,15 +455,15 @@ public sealed partial class Library : IDisposable
         }
         reader.Close();
         cmd.CommandText = "PRAGMA user_version";
-        if (Convert.ToInt32(cmd.ExecuteScalar()) < 140)
+        int version = Convert.ToInt32(cmd.ExecuteScalar());
+        if (existing && version < 160)
+            UpgradeCopies();
+        if (version < 140 && Items.Count > 0)
         {
-            if (Items.Count > 0)
-            {
-                string rescue = Path.Combine(Paths.Root, "업데이트전-1.4-" + DateTime.Now.ToString("yyyyMMdd-HHmmssfff") + ".zip");
-                Archive.Save(this, rescue);
-            }
-            Run("PRAGMA user_version=140;");
+            string rescue = Path.Combine(Paths.Root, "업데이트전-1.4-" + DateTime.Now.ToString("yyyyMMdd-HHmmssfff") + ".zip");
+            Archive.Save(this, rescue);
         }
+        if (version < 160) Run("PRAGMA user_version=160;");
     }
     void Run(string sql, params (string, object)[] args)
     {
@@ -468,6 +483,8 @@ public sealed partial class Library : IDisposable
         cmd.Parameters.AddWithValue("$p", m.FilePath);
         cmd.Parameters.AddWithValue("$d", JsonSerializer.Serialize(m));
         cmd.ExecuteNonQuery();
+        if (m.Tracks.Count != 0 && ExternalCopies(m).Any())
+            ForgetCopies(ExternalCopies(m), tx);
         if (tx == null && (FindMovie(m.Key) is not { } current || !current.SameCreditSources(m) || current == m && current.SourceChanged))
             ActorsIndex.Invalidate();
     }
@@ -619,7 +636,7 @@ public sealed partial class Library : IDisposable
     {
         if (File.Exists(target))
             throw new IOException("이미 사용 중인 파일 이름입니다. 새 이름을 선택하세요.");
-        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = target, Pooling = false }.ToString());
+        using var connection = new SqliteConnection(Paths.ConnectionString(target));
         connection.Open();
         db.BackupDatabase(connection);
     }

@@ -18,7 +18,8 @@ public static class Archive
     {
         if (File.Exists(target))
             throw new IOException("이미 존재하는 이름입니다. 새 파일 이름을 지정하세요.");
-        string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(target))!,
+            ".moaplay-backup-" + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
             using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
@@ -31,10 +32,12 @@ public static class Archive
                     if (File.Exists(art))
                         zip.CreateEntryFromFile(art, "covers/" + key + ".jpg", CompressionLevel.NoCompression);
                 }
-                foreach (string file in db.Items.SelectMany(m => m.Tracks.Select(t => t.File).Append(m.Subtitle))
-                    .Where(p => p.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
+                var owned = db.CaptionCopies();
+                foreach (string file in db.Items.SelectMany(m => m.Tracks.SelectMany(t => new[] { t.File, t.SourceFile ?? "" }).Append(m.Subtitle))
+                    .Where(Library.CopyPath).Distinct(StringComparer.OrdinalIgnoreCase))
                 {
-                    if (string.Equals(Path.GetDirectoryName(file), Paths.Captions, StringComparison.OrdinalIgnoreCase) && Portable(Path.GetFileName(file)) && File.Exists(file))
+                    if (owned.TryGetValue(Path.GetFileName(file), out var digest) && File.Exists(file) &&
+                        (File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0 && Library.CaptionDigest(file) == digest)
                         zip.CreateEntryFromFile(file, "titles/" + Path.GetFileName(file));
                 }
             }
@@ -42,8 +45,9 @@ public static class Archive
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
-    public static CollectionArchive Load(string file, bool importCaptions = false)
+    public static CollectionArchive Load(string file, Library? destination = null)
     {
+        bool importCaptions = destination != null;
         using var zip = ZipFile.OpenRead(file);
         var entry = zip.GetEntry("MoaPlay.json");
         if (entry == null || entry.Length > 256L * 1024 * 1024)
@@ -82,9 +86,10 @@ public static class Archive
             if (data.Length > 32L * 1024 * 1024 || (total += data.Length) > 2048L * 1024 * 1024)
                 throw new InvalidDataException("자막 압축 파일이 너무 큽니다.");
             string dest = Path.Combine(Paths.Captions, name);
-            if (File.Exists(dest))
+            if (!Library.CopyPath(dest) || File.Exists(dest))
                 dest = Path.Combine(Paths.Captions, name[..32] + "." + Guid.NewGuid().ToString("N") + ".restored.srt");
             data.ExtractToFile(dest, false);
+            destination!.RegisterCopy(dest);
             map[p] = dest;
             return dest;
         }
@@ -114,7 +119,8 @@ public static class Archive
         {
             if (!Guid.TryParseExact(m.Key, "N", out _) || !Scanner.Video(m.FilePath) || !Path.IsPathFullyQualified(m.FilePath) ||
                 !seen.Add(m.FilePath) || !keys.Add(m.Key) || m.Rating < 0 || m.Rating > 5 || m.Plays < 0 || m.Tags == null || m.Actors == null ||
-                m.Tracks == null || m.Aliases == null || m.Code == null || m.Title == null || m.Studio == null || m.Cover == null || m.Resume < 0 || m.Duration < 0 ||
+                m.Tracks == null || m.Tracks.Any(t => t == null || t.Label == null || t.File == null) ||
+                m.Aliases == null || m.Code == null || m.Title == null || m.Studio == null || m.Cover == null || m.Resume < 0 || m.Duration < 0 ||
                 m.Tags.Any(string.IsNullOrWhiteSpace) || m.Actors.Any(string.IsNullOrWhiteSpace) || m.Aliases.Any(a => a.Value == null || a.Value.Any(s => s == null)))
                 throw new InvalidDataException("백업의 영상 정보를 검증하지 못했습니다.");
             if (m.Description == null || m.MatchNote == null || m.HiddenCredits == null || m.HiddenCredits.Any(string.IsNullOrWhiteSpace))
@@ -143,13 +149,25 @@ public partial class Shell
 {
     void SaveBackup(Window parent)
     {
-        var dlg = new SaveFileDialog { FileName = "MoaPlay-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".zip", Filter = "모아플레이 백업|*.zip" };
+        var dlg = new SaveFileDialog { FileName = "MoaPlay-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".zip", Filter = "모아플레이 백업|*.zip", DefaultExt = ".zip", AddExtension = true, AddToRecent = false };
         if (dlg.ShowDialog(parent) != true)
             return;
         try
         {
+            if (!Path.GetExtension(dlg.FileName).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("백업 파일 이름은 .zip으로 끝나야 합니다.");
             Archive.Save(Db, dlg.FileName);
-            Sheet.Info(parent, "백업 완료", $"영상 정보 {Db.Items.Count:N0}개, 북마크와 반복 구간, 배우 프로필과 활동명 연결, 이미지, 앱에서 만든 자막을 저장했습니다.\n\n{dlg.FileName}");
+            string note;
+            try
+            {
+                Db.RememberBackup(dlg.FileName);
+                note = "데이터 관리에서 이 백업을 확인할 수 있습니다.";
+            }
+            catch
+            {
+                note = "백업 위치를 기록하지 못했습니다. 삭제할 때 데이터 관리에서 이 ZIP을 직접 선택해 주세요.";
+            }
+            Sheet.Info(parent, "백업 완료", $"영상 정보 {Db.Items.Count:N0}개, 북마크와 반복 구간, 배우 프로필과 활동명 연결, 이미지, 앱에서 만든 자막을 저장했습니다.\n\n{dlg.FileName}\n\n{note}");
         }
         catch (Exception ex) { Sheet.Info(parent, "백업을 저장하지 못했습니다", ex.Message); }
     }
@@ -170,7 +188,7 @@ public partial class Shell
                 return;
             string rescue = Path.Combine(Paths.Root, "복원전-" + DateTime.Now.ToString("yyyyMMdd-HHmmssfff") + ".zip");
             Archive.Save(Db, rescue);
-            var restored = Archive.Load(dlg.FileName, true);
+            var restored = Archive.Load(dlg.FileName, Db);
             Db.Restore(restored);
             parent.Close();
             suppress = true;

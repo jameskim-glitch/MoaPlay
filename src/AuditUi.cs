@@ -323,7 +323,7 @@ public static partial class UiAudit
             using var reopened = new Library();
             var stored = reopened.Items.First(x => x.Key == item.Key);
             Check(stored.Rating == 4 && stored.Plays == 1 && stored.Tracks.Count >= 3, "saved state on reopen");
-            var restored = Archive.Load(backupPath, true);
+            var restored = Archive.Load(backupPath, db);
             db.Restore(restored);
             Check(db.Items.Count == 12 && db.Items.Any(x => x.Key == item.Key && File.Exists(x.Subtitle)), "standalone backup restore");
             Log("PASS");

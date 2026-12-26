@@ -127,7 +127,7 @@ public static partial class UiAudit
         Archive.Save(db, backup);
         using (var z = System.IO.Compression.ZipFile.OpenRead(backup))
             Check(z.Entries.All(e => !e.FullName.Contains("filmography") && !e.FullName.Contains(FilmId(12))), "remote cache excluded from library backup");
-        var loaded = Archive.Load(backup, false);
+        var loaded = Archive.Load(backup);
         Check(loaded.People.Edits[ActorKey.Local("여름별")].BrowseId == "302", "manual lookup number included in personal backup");
         db.SplitPerson(Actor(), "f:302");
         Check(Actor().FilmIds.SequenceEqual(["301"]) && db.ActorsIndex.Find("f:302")!.FilmIds.SequenceEqual(["302"]), "undo grouping restores distinct IDs");

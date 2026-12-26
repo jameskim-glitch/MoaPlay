@@ -45,12 +45,7 @@ internal sealed class FilmCache
     static int Budget(int kind) => kind switch { Lists => 96 << 20, Images => 160 << 20, _ => 32 << 20 };
     SqliteConnection Connect()
     {
-        var sql = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = path,
-            Pooling = false,
-            DefaultTimeout = 3
-        }.ToString());
+        var sql = new SqliteConnection(Paths.ConnectionString(path, 3));
         try
         {
             sql.Open();

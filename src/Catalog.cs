@@ -12,7 +12,7 @@ public partial class Shell
 {
     internal void Refresh(bool reset = true)
     {
-        if (!ready || closing)
+        if (!ready || closing || MaintenanceActive || RestartRequired)
             return;
         searchDelay.Stop();
         if (reset)
@@ -343,7 +343,7 @@ public partial class Shell
     }
     void LoadVisible()
     {
-        if (!ready || !IsVisible || Scroller.Visibility != Visibility.Visible)
+        if (!ready || MaintenanceActive || RestartRequired || !IsVisible || Scroller.Visibility != Visibility.Visible)
             return;
         if (browse != "")
         {

@@ -228,7 +228,7 @@ public static partial class UiAudit
             Paths.Init();
             using (var restored = new Library())
             {
-                restored.Restore(Archive.Load(zip, true));
+                restored.Restore(Archive.Load(zip, restored));
                 var p = restored.ActorsIndex.Find("f:301")!;
                 Check(restored.Words.Clean("여O길") == "여행길" && restored.Words.Clean("列●旅") == "列車旅", "personal rules restored from backup");
                 Check(File.Exists(p.Picture) && File.Exists(Artwork.PathFor(otherPhoto)) && p.Members.Length == 2 && p.Films.Length == 3, "restore portrait, local photo, previous identities and linked videos");

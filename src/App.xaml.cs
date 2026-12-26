@@ -8,6 +8,12 @@ namespace MoaPlay;
 public partial class App : Application
 {
     Mutex? instance;
+    // Launch the same executable with no old media arguments or working directory.
+    internal static System.Diagnostics.ProcessStartInfo RestartCommand() =>
+        new(Environment.ProcessPath ?? throw new IOException())
+        {
+            UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory
+        };
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -16,6 +22,11 @@ public partial class App : Application
         {
 #if AUDIT
             UiAudit.Configure(e.Args);
+            if (Environment.GetEnvironmentVariable("MOAPLAY_VERIFY_RESTART") is { Length: > 0 } expected)
+            {
+                UiAudit.RestartChild(this, expected, e.Args);
+                return;
+            }
 #endif
             if (e.Args.Length == 2 && e.Args[0] == "--caption-worker")
             {
@@ -25,6 +36,11 @@ public partial class App : Application
                 return;
             }
 #if AUDIT
+            if (e.Args.Contains("--data-check"))
+            {
+                UiAudit.DataRun(this);
+                return;
+            }
             if (e.Args.Contains("--scene-check"))
             {
                 UiAudit.SceneRun(this);
@@ -73,7 +89,26 @@ public partial class App : Application
             var library = new Library();
             var main = new Shell(library);
             MainWindow = main;
-            main.Closed += (_, _) => { library.Dispose(); Shutdown(); };
+            main.Closed += (_, _) =>
+            {
+                library.Dispose();
+                if (main.RestartRequired)
+                {
+                    // Do not pass startup arguments (they may contain the original
+                    // media folders). The replacement process gets a fresh library.
+                    instance?.Dispose();
+                    instance = null;
+                    try
+                    {
+                        using var child = System.Diagnostics.Process.Start(RestartCommand()) ?? throw new IOException();
+                    }
+                    catch
+                    {
+                        MessageBox.Show("자동으로 다시 열지 못했습니다. MoaPlay.exe를 직접 실행해 주세요.", "모아플레이");
+                    }
+                }
+                Shutdown();
+            };
             main.Show();
             string[] paths = e.Args.Where(x => Directory.Exists(x) || File.Exists(x) && Scanner.Video(x)).ToArray();
             if (paths.Length != 0)

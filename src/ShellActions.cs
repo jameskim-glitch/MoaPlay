@@ -33,6 +33,7 @@ public partial class Shell
     }
     internal async void Add(string[] paths, bool rescan = false)
     {
+        if (MaintenanceActive || RestartRequired) return;
         if (importing != null)
         {
             Toast("이미 영상을 확인하고 있습니다.");
@@ -209,9 +210,14 @@ public partial class Shell
         }
         catch (Exception ex) { Sheet.Info(this, "사용 안내", ex.Message); }
     }
-    void Settings()
+    internal void Settings()
     {
         var w = new Sheet(this, "설정 및 백업", 568);
+        var manage = w.Body.Put(GridOf("* a").Space(0, 0, 0, 15));
+        manage.Put(Col(Txt("개인정보 및 데이터 관리", 15, White, true),
+            Txt("시청 기록, 이미지, 백업 정리와 전체 초기화", 13, Soft).Space(0, 5)));
+        manage.Put(ActionBtn("settings", "데이터 관리", () => ManageData(w), "active"), 1);
+        w.Body.Put(Rule().Space(0, 0, 0, 16));
         w.Body.Put(Txt("재생 및 목록", 14, Green, true));
         var preview = w.Body.Put(Check("표지에 마우스를 올리면 무음 미리보기", Pref.Preview).Space(0, 16));
         var timelinePreview = w.Body.Put(Check("재생바 위에 마우스를 멈추면 장면 미리보기", Pref.TimelinePreview ?? Pref.Preview).Space(0, 15));
@@ -250,11 +256,11 @@ public partial class Shell
         var profiles = w.Body.Put(Check("자동 조회가 켜져 있으면 프로필을 열 때 누락된 배우 정보 받기", Pref.AutoProfiles).Space(0, 14));
         w.Body.Put(Txt("작품은 상품 번호로, 프로필은 배우 번호로 FANZA에서 조회합니다. 파일명·경로, 영상과 직접 입력한 이름은 보내지 않습니다.", 13, Soft, false, true).Space(0, 10));
         w.Body.Put(Rule().Space(0, 21, 0, 17));
-        w.Body.Put(Txt("데이터 관리", 14, Green, true));
+        w.Body.Put(Txt("백업 및 복원", 14, Green, true));
         w.Body.Put(Txt("백업에 작품 정보, 북마크와 구간, 배우 프로필과 활동명 연결, 이미지와 앱에서 만든 자막을 포함합니다. 영상 원본과 외부 파일은 직접 보관하세요.", 13, Soft, false, true).Space(0, 10));
         w.Body.Put(Row(ActionBtn("download", "백업 저장", () => SaveBackup(w)).Space(0, 0, 6), ActionBtn("refresh", "백업 복원", () => RestoreBackup(w)).Space(0, 0, 6), ActionBtn("folder", "데이터 폴더", () => Reveal(Paths.Root))).Space(0, 13));
         var footer = w.Body.Put(GridOf("* a").Space(0, 16));
-        footer.Put(Txt("MoaPlay 1.5.1   ·   Windows x64", 12, Dim));
+        footer.Put(Txt("MoaPlay 1.6.0   ·   Windows x64", 12, Dim));
         footer.Put(Btn("사용 안내   F1", Help, "ghost", null, 30), 1);
         w.Option("닫기");
         w.Option("설정 저장", () =>
@@ -276,7 +282,45 @@ public partial class Shell
             w.Finish();
         }, true);
         w.ShowDialog();
+        if (RestartRequired)
+        {
+            Close();
+            return;
+        }
         UpdateStoreButton();
+        Refresh(false);
+    }
+    internal void ManageData(Sheet settings)
+    {
+        if (!CanMaintain || MaintenanceActive)
+        {
+            Sheet.Info(settings, "진행 중인 작업", "폴더 스캔, 자막 생성, 작품 정보 조회를 마치거나 중지한 후 데이터 관리를 열어 주세요.");
+            return;
+        }
+        MaintenanceActive = true;
+        var dialog = new DataManager(this, settings);
+        try
+        {
+            searchDelay.Stop();
+            storeRefresh.Stop();
+            resizeDelay.Stop();
+            tilesLife.Cancel();
+            foreach (var tile in Tiles.Children.OfType<VideoTile>()) tile.StopPreview();
+            foreach (var tile in Tiles.Children.OfType<BookmarkTile>()) tile.Frame.CancelPending();
+            dialog.Window.ShowDialog();
+        }
+        finally
+        {
+            RestartRequired = dialog.Restart;
+            MaintenanceActive = false;
+        }
+        if (RestartRequired || dialog.LibraryCleared)
+        {
+            // Do not save the settings sheet's old folder list on the way out.
+            settings.Close();
+            if (!RestartRequired) Navigate(Section.All);
+            return;
+        }
         Refresh(false);
     }
 }

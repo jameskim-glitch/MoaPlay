@@ -9,7 +9,26 @@ namespace MoaPlay;
 
 public static partial class Media
 {
-    static readonly SemaphoreSlim slots = new(3);
+    const int CacheSlots = 3;
+    static readonly SemaphoreSlim slots = new(CacheSlots);
+    // TearDownPage cancels all producers before this barrier. Await the actual
+    // encoder writes too, including a thumbnail that was already being moved.
+    internal static async Task WaitForThumbnails(CancellationToken cancel = default)
+    {
+        int held = 0;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            for (; held < CacheSlots; held++)
+                await slots.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            throw new IOException("썸네일 작업이 아직 끝나지 않았습니다.");
+        }
+        finally { if (held > 0) slots.Release(held); }
+    }
     public static Process Launch(string tool, params string[] arguments)
     {
         var start = new ProcessStartInfo(tool)
