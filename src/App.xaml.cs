@@ -1,0 +1,104 @@
+using System.Windows;
+using System.Windows.Threading;
+using System.Windows.Controls;
+using System.IO;
+
+namespace MoaPlay;
+
+public partial class App : Application
+{
+    Mutex? instance;
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        try
+        {
+#if AUDIT
+            UiAudit.Configure(e.Args);
+#endif
+            if (e.Args.Length == 2 && e.Args[0] == "--caption-worker")
+            {
+                Paths.Init();
+                var status = Task.Run(() => Speech.Worker(e.Args[1])).GetAwaiter().GetResult();
+                Shutdown(status);
+                return;
+            }
+#if AUDIT
+            if (e.Args.Contains("--scene-check"))
+            {
+                UiAudit.SceneRun(this);
+                return;
+            }
+            if (e.Args.Contains("--seek-check"))
+            {
+                UiAudit.SeekRun(this);
+                return;
+            }
+            if (e.Args.Contains("--films-check") || e.Args.Contains("--films-live"))
+            {
+                UiAudit.FilmsRun(this, e.Args.Contains("--films-live"));
+                return;
+            }
+            if (e.Args.Contains("--people-check"))
+            {
+                UiAudit.PeopleRun(this);
+                return;
+            }
+            if (e.Args.Contains("--catalog-check"))
+            {
+                UiAudit.StoreRun(this);
+                return;
+            }
+            if (e.Args.Contains("--catalog-live"))
+            {
+                AuditStore.Run(this);
+                return;
+            }
+            if (e.Args.Contains("--ui-test"))
+            {
+                UiAudit.Run(this);
+                return;
+            }
+#endif
+            instance = new Mutex(true, @"Local\MoaPlay.Library.1", out bool first);
+            if (!first)
+            {
+                MessageBox.Show("모아플레이가 이미 실행 중입니다. 열려 있는 창에서 영상을 추가하세요.", "모아플레이");
+                Shutdown();
+                return;
+            }
+            Paths.Init();
+            DispatcherUnhandledException += Report;
+            var library = new Library();
+            var main = new Shell(library);
+            MainWindow = main;
+            main.Closed += (_, _) => { library.Dispose(); Shutdown(); };
+            main.Show();
+            string[] paths = e.Args.Where(x => Directory.Exists(x) || File.Exists(x) && Scanner.Video(x)).ToArray();
+            if (paths.Length != 0)
+                main.Dispatcher.BeginInvoke(() => main.Add(paths));
+        }
+        catch (Exception ex)
+        {
+            Paths.Log("startup", ex);
+            if (!e.Args.Contains("--caption-worker"))
+                MessageBox.Show("프로그램을 시작할 수 없습니다.\n" + ex.GetBaseException().Message + "\n\n기록 위치  " + Paths.Root, "모아플레이", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown(1);
+        }
+    }
+    void Report(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        Paths.Log("ui", e.Exception);
+        e.Handled = true;
+        if (e.Exception is OperationCanceledException)
+            return;
+        MessageBox.Show("요청한 작업을 완료하지 못했습니다.\n" + e.Exception.GetBaseException().Message, "모아플레이", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+    protected override void OnExit(ExitEventArgs e)
+    {
+        instance?.Dispose();
+        base.OnExit(e);
+    }
+}
+

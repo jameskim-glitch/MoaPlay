@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0-windows7.0": {
+      "LLamaSharp": {
+        "type": "Direct",
+        "requested": "[1.1.2, )",
+        "resolved": "1.1.2",
+        "contentHash": "DUT3fxTXdXrDuoJymleW7EVKujU92P2/eXq/KLe6rP4uyKEl1Yji5ZE6CuSghaXzrcrCXG5NsXxF44OiBTZfww==",
+        "dependencies": {
+          "CommunityToolkit.HighPerformance": "8.4.2",
+          "Microsoft.Bcl.AsyncInterfaces": "11.0.1",
+          "Microsoft.Bcl.Memory": "11.0.1",
+          "Microsoft.Extensions.AI.Abstractions": "11.1.0",
+          "Microsoft.Extensions.Logging.Abstractions": "11.0.1",
+          "System.Linq.Async": "7.0.1",
+          "System.Linq.AsyncEnumerable": "11.0.1",
+          "System.Numerics.Tensors": "11.0.1"
+        }
+      },
+      "LLamaSharp.Backend.Cpu": {
+        "type": "Direct",
+        "requested": "[1.1.2, )",
+        "resolved": "1.1.2",
+        "contentHash": "NdUbD6GrrzRYJLaaIg038kDsClILJmJK1vhJMK1kxsa0efeWWSNYmgnYnL62yv17yfh555VhpA5mMidubJlrBg=="
+      },
+      "LLamaSharp.Backend.Vulkan": {
+        "type": "Direct",
+        "requested": "[1.1.2, )",
+        "resolved": "1.1.2",
+        "contentHash": "o1OpBkK8Dx4PAgVGDZlbHRF6yC0hmwBjx0gXJPfmJu4/jpihF9ViCzdcujhsKoDtu9u6zChNkOi0nKnzQUK87g==",
+        "dependencies": {
+          "LLamaSharp.Backend.Vulkan.Linux": "1.1.2",
+          "LLamaSharp.Backend.Vulkan.Windows": "1.1.2"
+        }
+      },
+      "Microsoft.Data.Sqlite": {
+        "type": "Direct",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "98azstUy8QV2x7su+vY6fTRiEDBny1kBd+v+TzXbI0gIt7PfTHoSFh/jrPKKsWCqWSNNm91d0LxK5A5gUcLWmQ==",
+        "dependencies": {
+          "Microsoft.Data.Sqlite.Core": "10.0.16",
+          "SQLitePCLRaw.bundle_e_sqlite3": "2.1.14",
+          "SQLitePCLRaw.core": "2.1.14"
+        }
+      },
+      "Microsoft.NET.ILLink.Tasks": {
+        "type": "Direct",
+        "requested": "[10.0.10, )",
+        "resolved": "10.0.10",
+        "contentHash": "f5VCIE7AJpd5YvzNTeMGVzQIgyE9tX+AreTYwQF+REbu+DZo/2Ae+jNSwhPEYrVz6RRkd7y8ubXjk6Nn6Ka+Cg=="
+      },
+      "Whisper.net": {
+        "type": "Direct",
+        "requested": "[1.9.6, )",
+        "resolved": "1.9.6",
+        "contentHash": "Kk/X4OZiDGbw2f/5e8oApZLSSCu1CK+t6yOUBIHsyrt/kID6KtbzHU2Us75Dqr7XUOE+sLWQFgXM2FxtNnebYA==",
+        "dependencies": {
+          "Microsoft.Extensions.AI.Abstractions": "11.1.0"
+        }
+      },
+      "Whisper.net.Runtime": {
+        "type": "Direct",
+        "requested": "[1.9.6, )",
+        "resolved": "1.9.6",
+        "contentHash": "YmRfBHmpNnt8WD8PKYCXE56eTxMADIEU6wvPWlvQZSAA/pfu2wMo4qxmToRYD6saxbSEj30iMhfWE2PfiKzgbQ==",
+        "dependencies": {
+          "Whisper.net.Runtime.Metal": "1.9.6"
+        }
+      },
+      "Whisper.net.Runtime.Vulkan": {
+        "type": "Direct",
+        "requested": "[1.9.6, )",
+        "resolved": "1.9.6",
+        "contentHash": "/MAujXT6O7g0mauzB+F/Ca+pQGu0EedrWlA39gjziqd3oO2U14NwEc3+DkPg3xPpDMhFWa8iUB5BbhYI1pqEow=="
+      },
+      "CommunityToolkit.HighPerformance": {
+        "type": "Transitive",
+        "resolved": "8.4.2",
+        "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
+      },
+      "LLamaSharp.Backend.Vulkan.Linux": {
+        "type": "Transitive",
+        "resolved": "1.1.2",
+        "contentHash": "aNfDEKcvw+fD8dFMvXlSY40RYtSFS35fNb1C5YQfKWMGQM9w3por6ygpVTTJTFLpn4ewRr0kf6JRfKwGTBqGLQ==",
+        "dependencies": {
+          "LLamaSharp.Backend.Cpu": "1.1.2"
+        }
+      },
+      "LLamaSharp.Backend.Vulkan.Windows": {
+        "type": "Transitive",
+        "resolved": "1.1.2",
+        "contentHash": "t2zUhWfIur3Zw24s7Yh1qziU67HzDqEzF5SN+D69d9NAC+KcHqWJ1aHSc09usZAbK6BtqdnzVsNgORk6sWZrbg==",
+        "dependencies": {
+          "LLamaSharp.Backend.Cpu": "1.1.2"
+        }
+      },
+      "Microsoft.Bcl.AsyncInterfaces": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "Osa6UQkXbcAwUCKOUHQrIA+BhHp3y49IccCEE2ZYLwYbvdpPkIbrafd71Ry1psNLBz4pc729bbX1Gkrz/XVjFw=="
+      },
+      "Microsoft.Bcl.Memory": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "SIaRgk38vJVWEI2rjd1RnMHmMiaVlphqIIYtmUm+yKTyVr6ShCcpksQ9x9mKk8fYE8GaBlMc/U4oJOA3h2rdAQ=="
+      },
+      "Microsoft.Data.Sqlite.Core": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "urQtOA8DwfmcgTXWWyXznvk1UkVkYDz8it3AT/6G6EZ5CREjBnPUFnX0OTB43qVeLRYau5ns1CZy5xsi9VA5zw==",
+        "dependencies": {
+          "SQLitePCLRaw.core": "2.1.14"
+        }
+      },
+      "Microsoft.Extensions.AI.Abstractions": {
+        "type": "Transitive",
+        "resolved": "11.1.0",
+        "contentHash": "LM+MEQoOk7r+QPXSWPePg6WY9qYKLa2kDyzsV6lkpoMCSifrrO5+XlqFmOPKRnqRQKjssVznBtRc2KkAC9U23A=="
+      },
+      "Microsoft.Extensions.DependencyInjection.Abstractions": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "mvuQFlzKlwR+g6igrL1So6G1IpOCDwbAHe46fMoynN1nE9G9QS8v6AZYiefkUYS0wq91kr69AgMufn0MuvvDig=="
+      },
+      "Microsoft.Extensions.Logging.Abstractions": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "j+PCC0f+zoadnp5WKUi3nEXgKRzT9YngpHyxxcYeWyf9HnJIbnOYRKXfLnrUwtDhwuBvIiBcNMTNxs7tdeWo/A==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "11.0.1",
+          "System.Diagnostics.DiagnosticSource": "11.0.1"
+        }
+      },
+      "SQLitePCLRaw.bundle_e_sqlite3": {
+        "type": "Transitive",
+        "resolved": "2.1.14",
+        "contentHash": "Y6K7m+7ODFmGwAC/ApJY3c68Rq4WPgoIj4GOceagaTow5tLzaJwD9invSWzU8bSMTcKOR101a1ZaU0LQ5SoX/Q==",
+        "dependencies": {
+          "SQLitePCLRaw.lib.e_sqlite3": "2.1.14",
+          "SQLitePCLRaw.provider.e_sqlite3": "2.1.14"
+        }
+      },
+      "SQLitePCLRaw.core": {
+        "type": "Transitive",
+        "resolved": "2.1.14",
+        "contentHash": "LqyPmc38sTnZGivatrJ918DhnohR4SUg+I+9ps+nYrh3VC1sRakjpbJfiRLHRstRT7O9l+BOP/zser8vw+qPPw=="
+      },
+      "SQLitePCLRaw.lib.e_sqlite3": {
+        "type": "Transitive",
+        "resolved": "2.1.14",
+        "contentHash": "h32f78UhMGzr3l2kO8t1+qp7ItqfbmyAFTLjBHqL13/kNeKOR6K6FhOQe/gOzlHnUSFAYNUt3JoVPAEjFRIB9g=="
+      },
+      "SQLitePCLRaw.provider.e_sqlite3": {
+        "type": "Transitive",
+        "resolved": "2.1.14",
+        "contentHash": "53lrHTKoz5jCmwUjiiYD/mZUr34XCAk+Cd2T5fBrCGs7zI956cBSouWoX5owO67QA45YlzsWKSUJE/Ajc5h1bQ==",
+        "dependencies": {
+          "SQLitePCLRaw.core": "2.1.14"
+        }
+      },
+      "System.Diagnostics.DiagnosticSource": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "ZoXxzRlqESIeIQTa849ROokip2026g20rvyfA5ogrOmhrxXqn7Sqs8Y2iI2vlVVBxACbKlGmIdxGGeRYlauikA=="
+      },
+      "System.Interactive.Async": {
+        "type": "Transitive",
+        "resolved": "7.0.1",
+        "contentHash": "oL1iox7sAJL8i+muGzVMQjDB0axQgOoT5CkwYdap8cQJMkWDWMRErNqhOcZkn31+aKr/uCfgMEdhUARCU4G7gg=="
+      },
+      "System.Linq.Async": {
+        "type": "Transitive",
+        "resolved": "7.0.1",
+        "contentHash": "gwQtBHVY/WgqWgAYSe4JspXR+f1FvMbVIW4ixsJpGV/Kj8Nun3zp1ajIdvCWfmac8ektJGVLiJ/OR8JU9nZnMg==",
+        "dependencies": {
+          "System.Interactive.Async": "7.0.1"
+        }
+      },
+      "System.Linq.AsyncEnumerable": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "5yDifEHkKDCiMvBAH+GZ8Nc8cIhzwiDgskWXERKRudE7uy0pv0XfPx1mDeV9KRpcSD9FpQGviyClV2NvDIbZUw=="
+      },
+      "System.Numerics.Tensors": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "uPSmX+cg54OfWRVcMgadiGC7UaZ4GE06YraiR0AFKbwafCq95qCJq+apW7BU2cgN3CDp4jJhKNCStTukRSeX9Q=="
+      },
+      "Whisper.net.Runtime.Metal": {
+        "type": "Transitive",
+        "resolved": "1.9.6",
+        "contentHash": "G/iYzXgAcUxzr93IYvGFi+oLAbUnZzdNn1u7wmRz96dGeIQX/jGyJQGQ9isVH6YYofhDJK/gxfBAWst5uOJVDQ=="
+      }
+    },
+    "net10.0-windows7.0/win-x64": {
+      "SQLitePCLRaw.lib.e_sqlite3": {
+        "type": "Transitive",
+        "resolved": "2.1.14",
+        "contentHash": "h32f78UhMGzr3l2kO8t1+qp7ItqfbmyAFTLjBHqL13/kNeKOR6K6FhOQe/gOzlHnUSFAYNUt3JoVPAEjFRIB9g=="
+      }
+    }
+  }
+}

@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType Condition="'$(AuditBuild)'!='true'">none</DebugType>
+    <DebugType Condition="'$(AuditBuild)'=='true'">embedded</DebugType>
+    <PathMap>$(MSBuildProjectDirectory)=/_/src</PathMap>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>MoaPlay</AssemblyName>
+    <RootNamespace>MoaPlay</RootNamespace>
+    <ApplicationIcon Condition="Exists('Assets\MoaPlay.ico')">Assets\MoaPlay.ico</ApplicationIcon>
+    <Version>1.5.1</Version>
+    <Product>모아플레이</Product>
+    <Description>모아플레이 · 영상 라이브러리와 작품 정보</Description>
+    <Authors>MoaPlay</Authors>
+    <Company>MoaPlay</Company>
+    <StartupObject>MoaPlay.App</StartupObject>
+    <DefineConstants Condition="'$(AuditBuild)'=='true'">$(DefineConstants);AUDIT</DefineConstants>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+    <PackageReference Include="Whisper.net" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.6" />
+    <PackageReference Include="LLamaSharp" Version="1.1.2" />
+    <PackageReference Include="LLamaSharp.Backend.Cpu" Version="1.1.2" />
+    <PackageReference Include="LLamaSharp.Backend.Vulkan" Version="1.1.2" />
+    <Compile Remove="Audit*.cs" Condition="'$(AuditBuild)'!='true'"/>
+    <Resource Include="Assets\*.otf;Assets\*.ttf;Assets\*.png;Assets\*.ico" />
+    <Using Include="System.IO"/>
+    <Using Include="System.Globalization"/>
+  </ItemGroup>
+  <Target Name="NativeInferenceLibraries" BeforeTargets="_ComputeFilesToBundle" DependsOnTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^runtimes[\\/](?!win-x64[\\/]|vulkan[\\/]win-x64[\\/])'))"/>
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)"
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^runtimes[\\/]'))">
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>

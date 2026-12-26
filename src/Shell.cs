@@ -1,0 +1,449 @@
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using System.Windows.Automation;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+using static MoaPlay.Ui;
+
+namespace MoaPlay;
+
+public partial class Shell : FrameWindow
+{
+    internal readonly Library Db;
+    Preferences Pref => Db.Settings;
+    internal readonly Grid Home = GridOf("196 *");
+    readonly Grid main = GridOf("*", "a a a a * a");
+    readonly StackPanel nav = Col();
+    readonly Dictionary<Section, (Button Button, TextBlock Text, TextBlock Count, string Icon)> pages = [];
+    readonly Dictionary<string, Button> indexBtns = [];
+    internal readonly TextBox QueryBox = Input("", 42), ActorBox = Input(), TagBox = Input(), MinBox = Input(), MaxBox = Input();
+    internal readonly ComboBox RatingBox = Combo(["모든 별점", "1점 이상", "2점 이상", "3점 이상", "4점 이상", "5점"]);
+    internal readonly ComboBox WorkBox = Combo(["작품 정보 전체", "FANZA 저장됨", "FANZA 미조회", "조회 실패", "받은 표지 없음", "받은 배우 없음", "받은 소개 없음", "품번 입력 필요", "장르 태그 보완 필요", "● 가림말 포함", "● 확인 필요"], 0, 158);
+    readonly TextBlock heading = Head("전체 영상", 27), subtitle = Txt("", 14, Dim);
+    readonly TextBlock notice = Txt("", 13, Soft), jobInfo = Txt("", 13, Green, true);
+    readonly StackPanel leftStatus = Row();
+    readonly Grid content = GridOf(), toolbar = GridOf("* a a a a"), chips = GridOf("* a");
+    readonly WrapPanel chipList = new();
+    internal readonly WrapPanel Tiles = new();
+    internal readonly ScrollViewer Scroller;
+    internal readonly ComboBox Sort;
+    readonly Button filterButton, gridBtn, listBtn, clear, previous, next, stop;
+    readonly TextBlock filterHint = Txt("", 12.5, Dim, false, true);
+    readonly TextBlock paging = Txt("", 13, Soft, true);
+    readonly StackPanel paginator = Row();
+    readonly Border filters;
+    readonly DispatcherTimer searchDelay = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    readonly DispatcherTimer resizeDelay = new() { Interval = TimeSpan.FromMilliseconds(90) };
+    readonly DispatcherTimer noticeDelay = new() { Interval = TimeSpan.FromSeconds(3.5) };
+    readonly Border banner;
+    readonly TextBlock bannerText = Txt("", 14, White, true, true);
+    string browse = "", personKey = "", actorChoice = "", tagChoice = "", folderChoice = "";
+    internal Section Scope = Section.All;
+    bool suppress, ready, closing;
+    int page;
+    internal List<Movie> VisibleItems = [];
+    internal List<BookmarkEntry> VisibleBookmarks = [];
+    int ResultCount => Scope == Section.Bookmarks ? VisibleBookmarks.Count : VisibleItems.Count;
+    internal CancellationTokenSource? importing;
+    CancellationTokenSource tilesLife = new();
+    internal CaptionTasks Jobs;
+    internal readonly CatalogTasks CatalogJobs;
+    int PageSize => Math.Clamp(Pref.PageSize, 24, 120);
+    int PageCount => Math.Max(1, ((browse == "배우" ? indexPeople.Length : ResultCount) + PageSize - 1) / PageSize);
+    public Shell(Library library) : this(library, new Fanza()) { }
+    internal Shell(Library library, IProductSource source) : base("모아플레이")
+    {
+        Db = library;
+        Jobs = new CaptionTasks(Db);
+        CatalogJobs = new CatalogTasks(Db, source);
+        Width = Math.Min(SystemParameters.WorkArea.Width * .9, 1472);
+        Height = Math.Min(SystemParameters.WorkArea.Height * .91, 956);
+        MinWidth = 960;
+        MinHeight = 630;
+        Caption.Height = 50;
+        var brand = Row(Logo(32).Space(19, 0, 8), Head("Moa", 21), Txt("Play", 21, Green, true)).At(HorizontalAlignment.Left);
+        HeaderContent.Put(brand);
+        var topHint = HeaderContent.Put(Txt("내 PC 영상 라이브러리", 13, Dim).Space(218));
+        topHint.IsHitTestVisible = false;
+        var sep = HeaderContent.Put(Box(null, Line, 0).Space(196, 13, 0, 13).At(HorizontalAlignment.Left, VerticalAlignment.Stretch));
+        sep.Width = 1;
+        Stage.Put(Home);
+        var side = GridOf("*", "* a");
+        side.Background = Paint(Bar);
+        Home.Put(side);
+        var navigationArea = side.Put(Scroll(nav));
+        nav.Margin = new(13, 15, 13, 0);
+        var sideHeader = nav.Put(Txt("라이브러리", 12, Dim, true).Space(12, 6, 0, 11));
+        Nav(Section.All, "전체 영상", "grid");
+        Nav(Section.Watching, "이어보기", "clock");
+        AddHistoryButton();
+        Nav(Section.Unwatched, "안 본 영상", "new");
+        Nav(Section.Favorites, "즐겨찾기", "heart");
+        Nav(Section.Bookmarks, "북마크", "bookmark");
+        Nav(Section.Rated, "별점 준 영상", "star");
+        Nav(Section.Captioned, "자막 있는 영상", "cc");
+        var sideDivider = nav.Put(Rule().Space(10, 18, 10, 17));
+        var browseLabel = nav.Put(Txt("찾아보기", 12, Dim, true).Space(12, 0, 0, 10));
+        IndexButton("배우", "person");
+        IndexButton("태그", "tag");
+        IndexButton("폴더", "folder");
+        Nav(Section.Offline, "연결 끊긴 영상", "alert");
+        void ArrangeNavigation()
+        {
+            // Keep tags and folders accessible alongside history at the minimum window height.
+            double space = navigationArea.ActualHeight;
+            int count = nav.Children.OfType<Button>().Count(b => b.Visibility == Visibility.Visible);
+            if (space <= 0 || count == 0)
+                return;
+            bool compact = space < 116 + 44 * count;
+            nav.Margin = new(13, compact ? 6 : 15, 13, 0);
+            sideHeader.Margin = compact ? new(12, 3, 0, 5) : new(12, 6, 0, 11);
+            sideDivider.Margin = compact ? new(10, 8, 10, 8) : new(10, 18, 10, 17);
+            browseLabel.Margin = new(12, 0, 0, compact ? 6 : 10);
+            double row = compact ? Math.Clamp(Math.Floor((space - 75) / count) - 2, 29, 41) : 41;
+            foreach (var entry in nav.Children.OfType<Button>())
+            {
+                entry.Height = row;
+                entry.Margin = new(0, 0, 0, compact ? 2 : 3);
+            }
+        }
+        navigationArea.SizeChanged += (_, _) => ArrangeNavigation();
+        pages[Section.Offline].Button.IsVisibleChanged += (_, _) => ArrangeNavigation();
+        var foot = side.Put(Col().Space(13, 0, 13, 14), 0, 1);
+        foot.Put(Rule().Space(9, 10, 9, 10));
+        BuildStoreButton(foot);
+        var rescan = foot.Put(ActionBtn("refresh", "다시 스캔", Rescan, "ghost", 39));
+        rescan.HorizontalContentAlignment = HorizontalAlignment.Left;
+        var settings = foot.Put(ActionBtn("settings", "설정 및 백업", Settings, "ghost", 39));
+        settings.HorizontalContentAlignment = HorizontalAlignment.Left;
+        var sideLine = Home.Put(Box(null, "#232933", 0).At(HorizontalAlignment.Right, VerticalAlignment.Stretch));
+        sideLine.Width = 1;
+        Home.Put(main, 1);
+        main.Margin = new(26, 0, 24, 0);
+        var titleRow = main.Put(GridOf("* a a a").Space(0, 22, 0, 19));
+        var titles = titleRow.Put(GridOf("a *"));
+        titles.Put(heading);
+        titles.Put(subtitle.Space(12, 5, 8, 0), 1);
+        bulk.Click += (_, _) => BulkEdit();
+        historyManage.Click += (_, _) => OpenHistory(HistoryScope.Watching);
+        titleRow.Put(Row(historyManage.Space(0, 0, 8), bulk.Space(0, 0, 8)), 1);
+        titleRow.Put(PeopleTools().Space(0, 0, 8), 1);
+        titleRow.Put(ActionBtn("library", "파일 추가", ChooseFiles).Space(0, 0, 8), 2);
+        titleRow.Put(ActionBtn("plus", "폴더 추가", ChooseFolder, "primary"), 3);
+        main.Put(toolbar, 0, 1);
+        var q = toolbar.Put(QueryBox.Placeholder("제목, 배우, 태그, 품번, 북마크 검색", true));
+        clear = q.Put(IconBtn("x", "검색어 지우기", () => QueryBox.Clear(), 30).At(HorizontalAlignment.Right).Space(0, 0, 6));
+        clear.ShowIf(false);
+        filterButton = toolbar.Put(ActionBtn("filter", "필터", ToggleFilter, "", 42).Space(10), 1);
+        Sort = toolbar.Put(Combo(["최근 추가순", "최근 재생순", "재생수 높은순", "재생수 낮은순", "별점 높은순", "제목순", "재생시간순"], Pref.Sort, 140).Space(10), 2);
+        Sort.Height = 42;
+        gridBtn = toolbar.Put(IconBtn("grid", "카드 보기", () => ChangeMode(false), 40).Space(10), 3);
+        listBtn = toolbar.Put(IconBtn("list", "목록 보기", () => ChangeMode(true), 40).Space(3), 4);
+        filters = main.Put(BuildFilters().Space(0, 12, 0, 0), 0, 2);
+        filters.ShowIf(false);
+        main.Put(chips.Space(0, 11, 0, 0), 0, 3);
+        chips.Put(chipList);
+        chips.Put(Btn("조건 초기화", ClearFilters, "ghost", null, 30).At(HorizontalAlignment.Right), 1);
+        chips.ShowIf(false);
+        main.Put(content.Space(0, 17, 0, 0), 0, 4);
+        Scroller = Scroll(Tiles);
+        Scroller.Margin = new(0, 0, -11, 0);
+        content.Put(Scroller);
+        var bottom = main.Put(GridOf("* a a").Space(0, 5, 0, 6), 0, 5);
+        bottom.MinHeight = 35;
+        var status = GridOf("a *");
+        bottom.Put(status);
+        stop = IconBtn("x", "작업 중지", CancelTask, 28, Rose).Space(0, 0, 4);
+        stop.ShowIf(false);
+        status.Put(stop);
+        var statusBody = status.Put(GridOf(), 1);
+        statusBody.Put(notice);
+        statusBody.Put(jobInfo);
+        jobInfo.ShowIf(false);
+        bottom.Put(paginator, 1);
+        previous = paginator.Put(IconBtn("left", "이전 페이지", () => Turn(-1), 30));
+        paginator.Put(paging.Space(10, 0, 10));
+        next = paginator.Put(IconBtn("right", "다음 페이지", () => Turn(1), 30));
+        var msg = Row(Ui.Icon("check", 18, Green).Space(0, 0, 10), bannerText);
+        bannerText.MaxWidth = 550;
+        banner = Stage.Put(Box(msg, "#F829353E", 10, "#374957", 14).At(HorizontalAlignment.Center, VerticalAlignment.Bottom).Space(0, 0, 0, 55));
+        banner.IsHitTestVisible = false;
+        banner.ShowIf(false);
+        noticeDelay.Tick += (_, _) => { noticeDelay.Stop(); banner.ShowIf(false); };
+        foreach (var b in new[] { QueryBox, ActorBox, TagBox, MinBox, MaxBox })
+            b.TextChanged += (_, _) => { if (!suppress) RequestSearch(); };
+        Sort.SelectionChanged += (_, _) => { if (!suppress) { Pref.Sort = Sort.SelectedIndex; Db.SaveSettings(); Refresh(); } };
+        RatingBox.SelectionChanged += (_, _) => { if (!suppress) RequestSearch(); };
+        WorkBox.SelectionChanged += (_, _) => { if (!suppress) RequestSearch(); };
+        searchDelay.Tick += (_, _) => { searchDelay.Stop(); Refresh(); };
+        resizeDelay.Tick += (_, _) => { resizeDelay.Stop(); FitTiles(); };
+        Scroller.SizeChanged += (_, _) => { resizeDelay.Stop(); resizeDelay.Start(); };
+        Scroller.ScrollChanged += (_, _) => LoadVisible();
+        PreviewKeyDown += Shortcuts;
+        AllowDrop = true;
+        DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+        Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] input) Add(input); };
+        Loaded += (_, _) => { ready = true; Refresh(); };
+        Closing += (_, e) =>
+        {
+            if ((Jobs.Busy || CatalogJobs.Busy || importing != null) && !Sheet.Confirm(this, "진행 중인 작업 중지", "현재 작업을 중지하고 모아플레이를 종료할까요? 이미 저장한 자막과 작품 정보는 유지됩니다.", "중지 후 종료"))
+            {
+                e.Cancel = true;
+                return;
+            }
+            closing = true;
+            importing?.Cancel();
+            Jobs.Cancel();
+            CatalogJobs.Cancel();
+            storeRefresh.Stop();
+            tilesLife.Cancel();
+            Db.SaveSettings();
+            searchDelay.Stop();
+            resizeDelay.Stop();
+            noticeDelay.Stop();
+        };
+        SetupStore();
+        Jobs.Changed += UpdateJob;
+        Jobs.Finished += (m, message) =>
+        {
+            if (closing)
+                return;
+            UpdateJob();
+            Toast(message);
+            if (IsEnabled)
+                Refresh(false);
+        };
+    }
+    void Nav(Section id, string text, string icon)
+    {
+        var line = GridOf("25 * a");
+        line.Put(Ui.Icon(icon, 18).At(HorizontalAlignment.Left));
+        var title = line.Put(Txt(text, 14, Soft, true), 1);
+        var num = line.Put(Txt("0", 12.5, Dim), 2);
+        var b = nav.Put(Btn(line, () => Navigate(id), "ghost", null, 41).Space(0, 0, 0, 3));
+        b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        b.Padding = new(12, 0, 12, 0);
+        pages[id] = (b, title, num, icon);
+        AutomationProperties.SetName(b, text);
+    }
+    void IndexButton(string text, string icon)
+    {
+        var b = nav.Put(ActionBtn(icon, text, () => Browse(text), "ghost", 41).Space(0, 0, 0, 3));
+        b.HorizontalContentAlignment = HorizontalAlignment.Left;
+        b.Padding = new(12, 0, 12, 0);
+        indexBtns[text] = b;
+    }
+    Border BuildFilters()
+    {
+        var form = GridOf("1.4* 1.3* * 1.1*", "a a");
+        form.Put(Field("배우", ActorBox.Placeholder("이름 입력")).Space(0, 0, 12));
+        form.Put(Field("태그", TagBox.Placeholder("쉼표로 구분")).Space(0, 0, 12), 1);
+        var limits = GridOf("* a *");
+        limits.Put(MinBox.Placeholder("최소"));
+        limits.Put(Txt("–", 14, Dim).Space(4, 0, 4), 1);
+        limits.Put(MaxBox.Placeholder("최대"), 2);
+        form.Put(Field("재생수", limits).Space(0, 0, 12), 2);
+        form.Put(Field("별점", RatingBox), 3);
+        var footer = form.Put(GridOf("a * a a").Space(0, 12), 0, 1, 4);
+        footer.Put(WorkBox.Hint("작품 정보나 제목·소개에 남아 있는 ● 기호로 필터").Space(0, 0, 16));
+        footer.Put(filterHint.Space(0, 0, 14), 1);
+        footer.Put(Btn("초기화", ClearFilters, "ghost", null, 33), 2);
+        footer.Put(Btn("접기", ToggleFilter, "active", null, 33), 3);
+        return Box(form, Bar, 11, Line, 16);
+    }
+    internal void ToggleFilter()
+    {
+        filters.ShowIf(filters.Visibility != Visibility.Visible);
+        UpdateButtons();
+        if (filters.Visibility == Visibility.Visible)
+            ActorBox.Focus();
+    }
+    internal void ChangeMode(bool list)
+    {
+        Pref.List = list;
+        Db.SaveSettings();
+        UpdateButtons();
+        ShowPage();
+    }
+    void UpdateButtons()
+    {
+        filterHint.Text = (WorkState)WorkBox.SelectedIndex switch
+        {
+            WorkState.SolidMark => "원문이나 번역에 ●가 있는 영상입니다. 이미 정리된 표현도 포함합니다.",
+            WorkState.RemainingSolidMark => "지금 표시되는 제목이나 소개에 ●가 남은 영상입니다.",
+            _ => "여러 배우나 태그는 쉼표로 구분하면 모두 포함된 영상만 찾습니다."
+        };
+        bool narrow = browse != "";
+        filterButton.ShowIf(!narrow);
+        Sort.ShowIf(!narrow);
+        gridBtn.ShowIf(!narrow);
+        listBtn.ShowIf(!narrow);
+        gridBtn.Background = Paint(!Pref.List ? Deep : "Transparent");
+        gridBtn.Content = Ui.Icon("grid", 18, !Pref.List ? Green : Soft);
+        listBtn.Background = Paint(Pref.List ? Deep : "Transparent");
+        listBtn.Content = Ui.Icon("list", 19, Pref.List ? Green : Soft);
+        filterButton.Background = Paint(filters.Visibility == Visibility.Visible || ActorBox.Text + TagBox.Text + MinBox.Text + MaxBox.Text != "" || RatingBox.SelectedIndex > 0 || WorkBox.SelectedIndex > 0 ? Deep : Surface);
+    }
+    void Shortcuts(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (e.Key == Key.F)
+            {
+                QueryBox.Focus();
+                QueryBox.SelectAll();
+                e.Handled = true;
+            }
+            if (e.Key == Key.O)
+            {
+                ChooseFiles();
+                e.Handled = true;
+            }
+            if (e.Key == Key.I)
+            {
+                StoreSettings();
+                e.Handled = true;
+            }
+            if (e.Key == Key.L)
+            {
+                ChooseFolder();
+                e.Handled = true;
+            }
+        }
+        else if (e.Key == Key.Escape)
+        {
+            if (filters.Visibility == Visibility.Visible)
+                ToggleFilter();
+            else if (browse != "")
+                Navigate(Section.All);
+            else
+                ClearFilters();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && Keyboard.FocusedElement is TextBox)
+        {
+            searchDelay.Stop();
+            Refresh();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.F1)
+        {
+            Help();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.F5)
+        {
+            Rescan();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.PageDown && page + 1 < PageCount && Scroller.VerticalOffset >= Scroller.ScrollableHeight - 1)
+        {
+            Turn(1);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.PageUp && page > 0 && Scroller.VerticalOffset < 1)
+        {
+            Turn(-1);
+            e.Handled = true;
+        }
+    }
+    void RequestSearch()
+    {
+        clear.ShowIf(QueryBox.Text != "");
+        searchDelay.Stop();
+        searchDelay.Start();
+    }
+    internal void ClearFilters()
+    {
+        suppress = true;
+        QueryBox.Clear();
+        ActorBox.Clear();
+        TagBox.Clear();
+        MinBox.Clear();
+        MaxBox.Clear();
+        RatingBox.SelectedIndex = 0;
+        WorkBox.SelectedIndex = 0;
+        personKey = actorChoice = tagChoice = folderChoice = "";
+        suppress = false;
+        searchDelay.Stop();
+        Refresh();
+    }
+    internal void Navigate(Section section)
+    {
+        browse = "";
+        Scope = section;
+        filters.ShowIf(false);
+        ClearFilters();
+    }
+    internal void Browse(string section)
+    {
+        browse = section;
+        Scope = Section.All;
+        filters.ShowIf(false);
+        ClearFilters();
+    }
+    internal void ChooseIndex(string type, string entry)
+    {
+        Scope = Section.All;
+        browse = "";
+        suppress = true;
+        QueryBox.Clear();
+        suppress = false;
+        if (type == "배우")
+        {
+            personKey = "";
+            actorChoice = entry;
+        }
+        if (type == "태그")
+            tagChoice = entry;
+        if (type == "폴더")
+            folderChoice = entry;
+        Refresh();
+    }
+    void Turn(int change)
+    {
+        if (page + change < 0 || page + change >= PageCount)
+            return;
+        page += change;
+        if (browse == "배우")
+            ShowPeoplePage();
+        else
+            ShowPage();
+    }
+    public void Toast(string message)
+    {
+        if (closing)
+            return;
+        bannerText.Text = message;
+        banner.ShowIf(true);
+        noticeDelay.Stop();
+        noticeDelay.Start();
+    }
+    void UpdateJob()
+    {
+        if (closing)
+            return;
+        bool active = importing != null || Jobs.Busy || CatalogJobs.Busy;
+        notice.ShowIf(!active);
+        jobInfo.ShowIf(active);
+        stop.ShowIf(active);
+        if (Jobs.Busy && importing == null)
+            jobInfo.Text = Jobs.Label;
+        else if (CatalogJobs.Busy && importing == null)
+            jobInfo.Text = CatalogJobs.Status;
+        stop.ToolTip = importing != null ? "스캔 중지" : Jobs.Busy ? "자막 작업 중지" : "작품 조회 중지";
+    }
+    void CancelTask()
+    {
+        if (importing != null)
+            importing.Cancel();
+        else if (Jobs.Busy)
+            Jobs.Cancel();
+        else
+            CatalogJobs.Cancel();
+    }
+}
+

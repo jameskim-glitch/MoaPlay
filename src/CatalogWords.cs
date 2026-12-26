@@ -1,0 +1,91 @@
+namespace MoaPlay;
+
+internal static partial class MaskedText
+{
+    // The small, ordered phrase list is compiled into the application, independent of any external database.
+    static IEnumerable<(string Key, string Value)> Phrases()
+    {
+        yield return ("○ている所", "寝ている所");
+        yield return ("すい○ん姦", "すいみん姦");
+        yield return ("ツ○スター", "ツイスター");
+        yield return ("イ○マチオ", "イラマチオ");
+        yield return ("イラ○チオ", "イラマチオ");
+        yield return ("女子○生", "女子校生");
+        yield return ("男子○生", "男子学生");
+        yield return ("歌○伎町", "歌舞伎町");
+        yield return ("○内汚染", "膣内汚染");
+        yield return ("○っぱら", "酔っぱら");
+        yield return ("全員○す", "全員犯す");
+        yield return ("セ○クス", "セックス");
+        yield return ("セッ○ス", "セックス");
+        yield return ("セ○○ス", "セックス");
+        yield return ("オ○ニー", "オナニー");
+        yield return ("オナ○ー", "オナニー");
+        yield return ("オ○○ー", "オナニー");
+        yield return ("お○んこ", "おまんこ");
+        yield return ("パ○ズリ", "パイズリ");
+        yield return ("パ○○リ", "パイズリ");
+        yield return ("ロ○ター", "ローター");
+        yield return ("デ○ルド", "ディルド");
+        yield return ("ディ○ド", "ディルド");
+        yield return ("ハ○撮り", "ハメ撮り");
+        yield return ("ハメ○り", "ハメ撮り");
+        yield return ("ザ○メン", "ザーメン");
+        yield return ("ザー○ン", "ザーメン");
+        yield return ("パ○パン", "パイパン");
+        yield return ("ス○トロ", "スカトロ");
+        yield return ("メ○イキ", "メスイキ");
+        yield return ("ポ○チオ", "ポルチオ");
+        yield return ("キ○タマ", "キンタマ");
+        yield return ("お○ぱい", "おっぱい");
+        yield return ("おっ○い", "おっぱい");
+        yield return ("オ○パイ", "オッパイ");
+        yield return ("ぶ○かけ", "ぶっかけ");
+        yield return ("ぶっ○け", "ぶっかけ");
+        yield return ("ご○くん", "ごっくん");
+        yield return ("ロ○ッ娘", "ロリっ娘");
+        yield return ("○っ払い", "酔っ払い");
+        yield return ("犯○れ", "犯され");
+        yield return ("夜○い", "夜這い");
+        yield return ("制○姿", "制服姿");
+        yield return ("トー○", "トー横");
+        yield return ("性○罪", "性犯罪");
+        yield return ("コ○ケ", "コミケ");
+        yield return ("ハ○公", "ハチ公");
+        yield return ("睡眠○", "睡眠姦");
+        yield return ("ア○コ", "アソコ");
+        yield return ("チ○ポ", "チンポ");
+        yield return ("チ○コ", "チンコ");
+        yield return ("ち○ぽ", "ちんぽ");
+        yield return ("ち○こ", "ちんこ");
+        yield return ("マ○コ", "マンコ");
+        yield return ("ま○こ", "まんこ");
+        yield return ("ア○ル", "アナル");
+        yield return ("フ○ラ", "フェラ");
+        yield return ("フェ○", "フェラ");
+        yield return ("ク○ニ", "クンニ");
+        yield return ("クン○", "クンニ");
+        yield return ("手○キ", "手コキ");
+        yield return ("中○し", "中出し");
+        yield return ("レ○プ", "レイプ");
+        yield return ("潮○き", "潮吹き");
+        yield return ("バ○ブ", "バイブ");
+        yield return ("ペ○ス", "ペニス");
+        yield return ("女○生", "女学生");
+        yield return ("○漢", "痴漢");
+        yield return ("凌○", "凌辱");
+        yield return ("奴○", "奴隷");
+        yield return ("昏○", "昏睡");
+        yield return ("媚○", "媚薬");
+        yield return ("虐○", "虐待");
+        yield return ("顔○", "顔射");
+        yield return ("射○", "射精");
+        yield return ("痴○", "痴漢");
+        yield return ("強○", "強制");
+        yield return ("犯○", "犯罪");
+        yield return ("催○", "催眠");
+        yield return ("輪○", "輪姦");
+        yield return ("調○", "調教");
+        yield return ("J○", "JK");
+    }
+}

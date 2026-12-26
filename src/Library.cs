@@ -1,0 +1,632 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Microsoft.Data.Sqlite;
+
+namespace MoaPlay;
+
+public static class Paths
+{
+    static string DataRoot()
+    {
+        var location = Environment.GetEnvironmentVariable("MOAPLAY_DATA_DIR");
+        if (!string.IsNullOrWhiteSpace(location) && Path.IsPathFullyQualified(location))
+            return Path.GetFullPath(location);
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MoaPlay");
+    }
+    public static string Root = DataRoot();
+    public static string Tools = Path.Combine(AppContext.BaseDirectory, "Engine");
+    public static string Db => Path.Combine(Root, "library.sqlite");
+    public static string Cache => Path.Combine(Root, "Thumbnails");
+    public static string Jackets => Path.Combine(Root, "Covers");
+    public static string Captions => Path.Combine(Root, "Subtitles");
+    public static string Ffmpeg => Path.Combine(Tools, "ffmpeg.exe");
+    public static string Ffprobe => Path.Combine(Tools, "ffprobe.exe");
+    public static string Whisper => Path.Combine(Tools, "ggml-large-v3-turbo-q5_0.bin");
+    public static string Vad => Path.Combine(Tools, "silero.bin");
+    public static void Init()
+    {
+        Directory.CreateDirectory(Root);
+        Directory.CreateDirectory(Cache);
+        Directory.CreateDirectory(Captions);
+        Directory.CreateDirectory(Jackets);
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    }
+    public static void Log(string name, Exception ex)
+    {
+        try
+        {
+            string file = Path.Combine(Root, "errors.log");
+            if (new FileInfo(file) is { Exists: true, Length: > 1_000_000 })
+                File.Move(file, file + ".old", true);
+            File.AppendAllText(file, $"{DateTime.Now:s} {name} {ex.GetType().Name} 0x{ex.HResult:X}{Environment.NewLine}{ex.StackTrace}{Environment.NewLine}");
+        }
+        catch { }
+    }
+}
+
+public sealed record SubtitleTrack(string Label, string File, string? SourceFile = null);
+public sealed partial class Movie
+{
+    public string Key { get; set; } = Guid.NewGuid().ToString("N");
+    public string FilePath { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Code { get; set; } = "";
+    public string Studio { get; set; } = "";
+    public string[] Actors { get; set; } = [];
+    public string[] Tags { get; set; } = [];
+    public Dictionary<string, string[]> Aliases { get; set; } = new();
+    public int Rating
+    {
+        get; set;
+    }
+    public bool Edited
+    {
+        get; set;
+    }
+    public bool Rated
+    {
+        get; set;
+    }
+    public bool WatchedHere
+    {
+        get; set;
+    }
+    public bool Unavailable
+    {
+        get; set;
+    }
+    public bool Favorite
+    {
+        get; set;
+    }
+    public int Plays
+    {
+        get; set;
+    }
+    public double Resume
+    {
+        get; set;
+    }
+    public DateTime? LastPlayed
+    {
+        get; set;
+    }
+    public DateTime Added { get; set; } = DateTime.UtcNow;
+    public double Duration
+    {
+        get; set;
+    }
+    public int Width
+    {
+        get; set;
+    }
+    public int Height
+    {
+        get; set;
+    }
+    public long Size
+    {
+        get; set;
+    }
+    public long Stamp
+    {
+        get; set;
+    }
+    public string Cover { get; set; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public long CoverStamp
+    {
+        get; set;
+    }
+    public string Subtitle { get; set; } = "";
+    public List<SubtitleTrack> Tracks { get; set; } = [];
+    public void Attach(string label, string path, string? original = null)
+    {
+        if (Subtitle != "" && Tracks.All(t => t.File != Subtitle))
+            Tracks.Add(new("기존 자막", Subtitle));
+        Tracks.RemoveAll(t => t.File == path);
+        Tracks.Add(new(label, path, original));
+        Subtitle = path;
+        SubHidden = false;
+        SubDelay = 0;
+    }
+    public bool SubHidden
+    {
+        get; set;
+    }
+    public double SubDelay
+    {
+        get; set;
+    }
+    [JsonIgnore] public string Name => Path.GetFileNameWithoutExtension(FilePath);
+    [JsonIgnore] public bool InProgress => Resume >= 1 && (Duration <= 0 || (Resume < Duration - 2 && Resume < Duration * .98));
+    [JsonIgnore] public string LengthLabel => Times.Clock(Duration);
+    [JsonIgnore] public string Quality => Height switch { >= 2100 => "4K", >= 1400 => "QHD", >= 1000 => "FHD", >= 700 => "HD", > 0 => $"{Height}p", _ => Path.GetExtension(FilePath).TrimStart('.').ToUpperInvariant() };
+    [JsonIgnore] public bool Captioned => Subtitle.Length > 0;
+    [JsonIgnore] public string CacheFile => Path.Combine(Paths.Cache, Key + (UseJacket ? "." + Online!.ImageKey[..16] : "") + ".jpg");
+    [JsonIgnore] public string Details => string.Join("   ·   ", new[] { Code, DisplayStudio, Width > 0 ? $"{Width} × {Height}" : "", Size > 0 ? Times.Bytes(Size) : "" }.Where(s => s.Length > 0));
+    [JsonIgnore] public double Progress => Duration > 0 && InProgress ? Math.Clamp(Resume / Duration, 0, 1) : 0;
+    public Movie Copy() => (Movie)MemberwiseClone();
+    public void Combine(Movie incoming)
+    {
+        Unavailable = false;
+        if (incoming.Cover != Cover || incoming.CoverStamp != CoverStamp || Stamp != incoming.Stamp)
+        {
+            string oldCache = CacheFile;
+            Cover = incoming.Cover;
+            CoverStamp = incoming.CoverStamp;
+            var currentCache = CacheFile;
+            if (oldCache != currentCache)
+                DeleteThumbnail(oldCache);
+            DeleteThumbnail(currentCache);
+            if (Stamp != incoming.Stamp)
+            {
+                Duration = 0;
+                Width = 0;
+                Height = 0;
+            }
+        }
+        if (!Edited)
+        {
+            if (incoming.Title != "")
+                Title = incoming.Title;
+            if (incoming.Description != "")
+                Description = incoming.Description;
+            if (incoming.Studio != "")
+                Studio = incoming.Studio;
+            if (incoming.Actors.Length > 0)
+            {
+                Actors = incoming.Actors;
+                Aliases = incoming.Aliases;
+            }
+            if (incoming.Tags.Length > 0)
+                Tags = incoming.Tags;
+        }
+        if (incoming.Duration > 0)
+            Duration = incoming.Duration;
+        if (incoming.Width > 0)
+        {
+            Width = incoming.Width;
+            Height = incoming.Height;
+        }
+        if (incoming.Size > 0)
+            Size = incoming.Size;
+        if (incoming.Stamp > 0)
+            Stamp = incoming.Stamp;
+        if (string.IsNullOrEmpty(Subtitle) || incoming.Subtitle != "" && !File.Exists(Subtitle))
+            Subtitle = incoming.Subtitle;
+        if (incoming.Tracks.Count > 0)
+        {
+            var seen = Tracks.Select(t => t.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            Tracks = [.. Tracks, .. incoming.Tracks.Where(t => seen.Add(t.File))];
+        }
+    }
+    public void InvalidateCover() => DeleteThumbnail(CacheFile);
+    static void DeleteThumbnail(string file)
+    {
+        try
+        {
+            CoverCache.Remove(file);
+            File.Delete(file);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+}
+
+public static class Times
+{
+    public static string Clock(double value)
+    {
+        if (!double.IsFinite(value) || value < 0)
+            value = 0;
+        long n = (long)value;
+        return n >= 3600 ? $"{n / 3600}:{(n / 60) % 60:00}:{n % 60:00}" : $"{n / 60:00}:{n % 60:00}";
+    }
+    public static string Bytes(long size) => size >= 1073741824 ? $"{size / 1073741824d:0.##} GB" : $"{size / 1048576d:0.#} MB";
+    public static string[] Names(string input) => input.Split([',', '，', '、', ';', '\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    public static string Normal(string s) => s.Normalize(NormalizationForm.FormKC).ToLowerInvariant().Replace(" ", "").Replace("-", "").Replace("_", "");
+}
+
+public enum Section
+{
+    All, Watching, Unwatched, Favorites, Captioned, Rated, NoCaption, Offline, Bookmarks
+}
+public enum Order
+{
+    Added, Recent, PlaysDesc, PlaysAsc, Stars, Title, Longest
+}
+public enum WorkState
+{
+    All, Stored, Pending, Failed, NoCover, NoCast, NoPlot, NoCode, NoGenres, SolidMark, RemainingSolidMark
+}
+public record Filter(string Query = "", string Actor = "", string Tag = "", int? Min = null, int? Max = null, int Stars = 0, Section Scope = Section.All, Order Sort = Order.Added, string Folder = "", string ExactActor = "", string ExactTag = "", WorkState Work = WorkState.All, string PersonKey = "")
+{
+    string[] QueryTerms() => Query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+        .Select(s => Times.Normal(s).TrimStart('#')).Where(s => s.Length > 0).ToArray();
+
+    // Match film metadata once. Remaining terms must belong to one specific
+    // bookmark, not to different bookmarks in the same movie.
+    internal List<BookmarkEntry> ApplyBookmarks(IEnumerable<Movie> items, out List<Movie> movies)
+    {
+        var tokens = QueryTerms();
+        var sorted = (this with { Query = "", Scope = Section.Bookmarks }).Apply(items);
+        var entries = new List<BookmarkEntry>();
+        movies = [];
+        foreach (var m in sorted)
+        {
+            int before = entries.Count;
+            var terms = tokens;
+            if (tokens.Length > 0)
+            {
+                string text = m.SearchText(false);
+                terms = tokens.Where(s => !text.Contains(s, StringComparison.Ordinal)).ToArray();
+            }
+            foreach (var mark in m.Scenes)
+            {
+                if (terms.Length != 0)
+                {
+                    string label = Times.Normal(mark.Name + "\n" + mark.Range);
+                    if (!terms.All(label.Contains))
+                        continue;
+                }
+                entries.Add(new(m, mark));
+            }
+            if (entries.Count != before)
+                movies.Add(m);
+        }
+        return entries;
+    }
+    public List<Movie> Apply(IEnumerable<Movie> items)
+    {
+        var tokens = QueryTerms();
+        var actors = Times.Names(Actor).Select(Times.Normal).ToArray();
+        var tags = Times.Names(Tag).Select(GenreTerms.Key).Where(t => t.Length > 0).ToArray();
+        string folderPrefix = Folder.Length == 0 ? "" : Folder.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string tagKey = ExactTag.Length == 0 ? "" : GenreTerms.Key(ExactTag);
+        bool Match(Movie v)
+        {
+            if (!InSection(v, Scope) || v.Plays < Min || v.Plays > Max || v.Rating < Stars)
+                return false;
+            bool workMatch = Work switch
+            {
+                WorkState.Stored => v.HasMatch,
+                WorkState.Pending => !v.HasMatch,
+                WorkState.Failed => v.MatchNote.Length > 0,
+                WorkState.NoCover => v.Online != null && !v.Online.HasImage,
+                WorkState.NoCast => v.Online?.Cast.Length == 0,
+                WorkState.NoPlot => v.Online?.PlotJa == "",
+                WorkState.NoGenres => v.NeedsGenres,
+                WorkState.SolidMark => v.HasSolidMark,
+                WorkState.RemainingSolidMark => v.RemainingSolidMark,
+                WorkState.NoCode => !v.HasMatch && ProductIds.For(v) == null,
+                _ => true
+            };
+            if (!workMatch)
+                return false;
+            if (folderPrefix.Length > 0 && !v.FilePath.StartsWith(folderPrefix, StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (PersonKey != "" && !v.IncludesPerson(PersonKey))
+                return false;
+            if (ExactActor != "" && !v.HasActorLabel(ExactActor))
+                return false;
+            if (ExactTag != "" && !v.MatchesTagLabel(tagKey))
+                return false;
+            if (actors.Length > 0 && !v.MatchesActors(actors))
+                return false;
+            if (tags.Length > 0 && !v.MatchesTags(tags))
+                return false;
+            if (tokens.Length == 0)
+                return true;
+            var all = v.SearchText();
+            foreach (var token in tokens)
+                if (!all.Contains(token, StringComparison.Ordinal))
+                    return false;
+            return true;
+        }
+        var filtered = items.Where(Match);
+        var result = Sort switch
+        {
+            Order.Recent => filtered.OrderByDescending(x => x.LastPlayed),
+            Order.PlaysDesc => filtered.OrderByDescending(x => x.Plays),
+            Order.PlaysAsc => filtered.OrderBy(x => x.Plays),
+            Order.Stars => filtered.OrderByDescending(x => x.Rating),
+            Order.Title => filtered.OrderBy(x => x.DisplayTitle, StringComparer.CurrentCultureIgnoreCase),
+            Order.Longest => filtered.OrderByDescending(x => x.Duration),
+            _ => filtered.OrderByDescending(x => x.Added)
+        };
+        return result.ThenByDescending(x => x.Added).ThenBy(x => x.FilePath, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+    public static bool InSection(Movie v, Section s) => s switch
+    {
+        Section.Offline => v.Unavailable,
+        Section.Bookmarks => v.Scenes.Length != 0,
+        Section.Watching => v.OnWatchingList,
+        Section.Unwatched => v.Plays == 0,
+        Section.Favorites => v.Favorite,
+        Section.Captioned => v.Captioned,
+        Section.Rated => v.Rating > 0,
+        Section.NoCaption => !v.Captioned,
+        _ => true
+    };
+}
+
+public sealed class Preferences
+{
+    public double Volume { get; set; } = 65;
+    public bool Muted
+    {
+        get; set;
+    }
+    public bool Preview { get; set; } = true;
+    public bool? TimelinePreview
+    {
+        get; set;
+    }
+    public bool List
+    {
+        get; set;
+    }
+    public bool Resume { get; set; } = true;
+    public int Sort
+    {
+        get; set;
+    }
+    public int GridSize { get; set; } = 1;
+    public bool Cpu
+    {
+        get; set;
+    }
+    public bool AutoCatalog { get; set; } = true;
+    public bool LocalizeCatalog { get; set; } = true;
+    public Dictionary<string, string> WordRules { get; set; } = new(StringComparer.Ordinal);
+    public bool AutoProfiles { get; set; } = true;
+    public bool CatalogPhotos { get; set; } = true;
+    public bool GenreTags { get; set; } = true;
+    public Dictionary<string, string> GenreNames { get; set; } = new(StringComparer.Ordinal);
+    public string Lang { get; set; } = "ja";
+    public bool TranslateKorean { get; set; } = true;
+    public bool Vad { get; set; } = true;
+    public List<string> Folders { get; set; } = [];
+    public bool FolderTag
+    {
+        get; set;
+    }
+    public int PageSize { get; set; } = 48;
+}
+
+public sealed partial class Library : IDisposable
+{
+    readonly SqliteConnection db;
+    public List<Movie> Items { get; } = [];
+    readonly Dictionary<string, Movie> byKey = new(StringComparer.Ordinal);
+    internal Movie? FindMovie(string key) => byKey.GetValueOrDefault(key);
+    public Preferences Settings { get; private set; } = new();
+    public Library()
+    {
+        Paths.Init();
+        db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Paths.Db, Pooling = false }.ToString());
+        db.Open();
+        Run("""
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=FULL;
+        PRAGMA busy_timeout=5000;
+        CREATE TABLE IF NOT EXISTS items (k TEXT PRIMARY KEY, path TEXT NOT NULL COLLATE NOCASE UNIQUE, doc TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS preferences (k TEXT PRIMARY KEY,doc TEXT NOT NULL);
+        """);
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT doc FROM preferences WHERE k='main'";
+        if (cmd.ExecuteScalar() is string pref)
+            Settings = JsonSerializer.Deserialize<Preferences>(pref) ?? new();
+        CheckTerms(Settings.GenreNames);
+        Words = new Wording(Settings.WordRules);
+        ReadBook();
+        cmd.CommandText = "SELECT doc FROM items";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var m = JsonSerializer.Deserialize<Movie>(reader.GetString(0))!;
+            if (!Guid.TryParseExact(m.Key, "N", out _) || !Path.IsPathFullyQualified(m.FilePath))
+                throw new InvalidDataException("라이브러리 항목의 경로나 번호가 올바르지 않습니다.");
+            m.Online?.Validate();
+            m.CheckTags();
+            m.CheckScenes();
+            m.GenreNames = Settings.GenreNames;
+            BindPeople(m);
+            Items.Add(m);
+            byKey.Add(m.Key, m);
+        }
+        reader.Close();
+        cmd.CommandText = "PRAGMA user_version";
+        if (Convert.ToInt32(cmd.ExecuteScalar()) < 140)
+        {
+            if (Items.Count > 0)
+            {
+                string rescue = Path.Combine(Paths.Root, "업데이트전-1.4-" + DateTime.Now.ToString("yyyyMMdd-HHmmssfff") + ".zip");
+                Archive.Save(this, rescue);
+            }
+            Run("PRAGMA user_version=140;");
+        }
+    }
+    void Run(string sql, params (string, object)[] args)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (var (k, v) in args)
+            cmd.Parameters.AddWithValue(k, v);
+        cmd.ExecuteNonQuery();
+    }
+    public void SaveSettings() => Run("INSERT OR REPLACE INTO preferences(k,doc) VALUES('main',$d)", ("$d", JsonSerializer.Serialize(Settings)));
+    public void Save(Movie m, SqliteTransaction? tx = null)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "INSERT INTO items(k,path,doc) VALUES($k,$p,$d) ON CONFLICT(k) DO UPDATE SET doc=excluded.doc, path=excluded.path";
+        cmd.Parameters.AddWithValue("$k", m.Key);
+        cmd.Parameters.AddWithValue("$p", m.FilePath);
+        cmd.Parameters.AddWithValue("$d", JsonSerializer.Serialize(m));
+        cmd.ExecuteNonQuery();
+        if (tx == null && (FindMovie(m.Key) is not { } current || !current.SameCreditSources(m) || current == m && current.SourceChanged))
+            ActorsIndex.Invalidate();
+    }
+    public (int Added, int Existing) Import(IEnumerable<Movie> incoming)
+    {
+        var map = Items.ToDictionary(x => x.FilePath, StringComparer.OrdinalIgnoreCase);
+        var updates = new Dictionary<string, Movie>(StringComparer.OrdinalIgnoreCase);
+        var positions = Items.Select((m, i) => (m.Key, i)).ToDictionary(p => p.Key, p => p.i);
+        int added = 0, exist = 0;
+        using var tx = db.BeginTransaction();
+        foreach (var v in incoming)
+        {
+            if (updates.ContainsKey(v.FilePath))
+                continue;
+            if (map.TryGetValue(v.FilePath, out var old))
+            {
+                var copy = old.Copy();
+                copy.Combine(v);
+                updates[v.FilePath] = copy;
+                exist++;
+            }
+            else
+            {
+                updates[v.FilePath] = v;
+                added++;
+            }
+            Save(updates[v.FilePath], tx);
+        }
+        tx.Commit();
+        foreach (var (key, v) in updates)
+        {
+            if (map.TryGetValue(key, out var old))
+            {
+                int index = positions[old.Key];
+                if (index >= 0)
+                    Items[index] = v;
+            }
+            else
+                Items.Add(v);
+            v.GenreNames = Settings.GenreNames;
+            BindPeople(v);
+            byKey[v.Key] = v;
+        }
+        ActorsIndex.Invalidate();
+        return (added, exist);
+    }
+    public int AddNames(IEnumerable<Movie> selected, string[] actors, string[] tags)
+    {
+        var updates = new List<(Movie Old, Movie New)>();
+        using var tx = db.BeginTransaction();
+        foreach (var m in selected.DistinctBy(m => m.Key))
+        {
+            var copy = m.Copy();
+            var absent = actors.Where(name => !m.AllActorNames.Any(alias => Spelling.Compact(alias) == Spelling.Compact(name)));
+            copy.Actors = m.Actors.Concat(absent).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var additions = tags.Where(t => !m.HasTag(t)).ToArray();
+            if (additions.Length > 0)
+                copy.EditTags([.. m.TagNames, .. additions]);
+            if (copy.Actors.Length == m.Actors.Length && additions.Length == 0)
+                continue;
+            copy.Edited = true;
+            Save(copy, tx);
+            updates.Add((m, copy));
+        }
+        tx.Commit();
+        foreach (var (m, c) in updates)
+        {
+            m.Actors = c.Actors;
+            m.Tags = c.Tags;
+            m.HiddenGenres = c.HiddenGenres;
+            m.Edited = true;
+        }
+        if (updates.Count > 0 && actors.Length > 0)
+            ActorsIndex.Invalidate();
+        return updates.Count;
+    }
+    public void Reconnect(Movie v, string file)
+    {
+        if (!File.Exists(file) || !Scanner.Video(file))
+            throw new IOException("재생할 수 있는 영상 파일을 선택하세요.");
+        if (Items.Any(x => x.Key != v.Key && string.Equals(x.FilePath, file, StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("이미 목록에 있는 영상입니다. 해당 항목을 확인하세요.");
+        var copy = v.Copy();
+        copy.FilePath = file;
+        copy.Unavailable = false;
+        var tracks = new FolderIndex().FindTracks(file);
+        if (!File.Exists(copy.Subtitle))
+            copy.Subtitle = tracks.FirstOrDefault()?.File ?? "";
+        copy.Tracks = copy.Tracks.Concat(tracks).DistinctBy(t => t.File, StringComparer.OrdinalIgnoreCase).ToList();
+        copy.Duration = 0;
+        copy.Height = 0;
+        copy.Width = 0;
+        copy.Cover = "";
+        copy.CoverStamp = 0;
+        copy.Size = new FileInfo(file).Length;
+        copy.Stamp = File.GetLastWriteTimeUtc(file).Ticks;
+        Save(copy);
+        v.FilePath = file;
+        v.Unavailable = false;
+        v.Subtitle = copy.Subtitle;
+        v.Tracks = copy.Tracks;
+        v.Cover = "";
+        v.CoverStamp = 0;
+        v.Duration = 0;
+        v.Height = 0;
+        v.Width = 0;
+        v.Size = copy.Size;
+        v.Stamp = copy.Stamp;
+        v.InvalidateCover();
+    }
+    public void Remove(Movie v)
+    {
+        Run("DELETE FROM items WHERE k=$k", ("$k", v.Key));
+        Items.Remove(v);
+        byKey.Remove(v.Key);
+        ActorsIndex.Invalidate();
+        v.InvalidateCover();
+    }
+    public void Restore(CollectionArchive data)
+    {
+        data.People.Check();
+        var nextWords = new Wording(data.Settings.WordRules);
+        using var tx = db.BeginTransaction();
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "DELETE FROM items; INSERT OR REPLACE INTO preferences(k,doc) VALUES('main',$doc); INSERT OR REPLACE INTO preferences(k,doc) VALUES('actors',$actors)";
+        cmd.Parameters.AddWithValue("$actors", JsonSerializer.Serialize(data.People));
+        cmd.Parameters.AddWithValue("$doc", JsonSerializer.Serialize(data.Settings));
+        cmd.ExecuteNonQuery();
+        foreach (var movie in data.Movies)
+            Save(movie, tx);
+        tx.Commit();
+        CoverCache.Clear();
+        Items.Clear();
+        Items.AddRange(data.Movies);
+        byKey.Clear();
+        Settings = data.Settings;
+        Book = data.People;
+        Words = nextWords;
+        ActorsIndex.Invalidate();
+        foreach (var movie in Items)
+        {
+            movie.GenreNames = Settings.GenreNames;
+            BindPeople(movie);
+            byKey.Add(movie.Key, movie);
+        }
+    }
+    public void Backup(string target)
+    {
+        if (File.Exists(target))
+            throw new IOException("이미 사용 중인 파일 이름입니다. 새 이름을 선택하세요.");
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = target, Pooling = false }.ToString());
+        connection.Open();
+        db.BackupDatabase(connection);
+    }
+    public void Dispose()
+    {
+        db.Dispose();
+        CoverCache.Clear();
+    }
+}
+

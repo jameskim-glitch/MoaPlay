@@ -1,0 +1,6 @@
+# Preserve the packaged source files byte-for-byte on all platforms.
+* -text
+*.cs diff=csharp
+*.ico binary
+*.png binary
+*.ttf binary

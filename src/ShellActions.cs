@@ -1,0 +1,283 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using Microsoft.Win32;
+using static MoaPlay.Ui;
+
+namespace MoaPlay;
+
+public partial class Shell
+{
+    void ChooseFolder()
+    {
+        var dlg = new OpenFolderDialog { Title = "영상 폴더 선택", Multiselect = true };
+        if (dlg.ShowDialog(this) == true)
+            Add(dlg.FolderNames);
+    }
+    void ChooseFiles()
+    {
+        var dlg = new OpenFileDialog { Title = "영상 추가", Filter = "영상 파일|" + Scanner.Pattern, Multiselect = true };
+        if (dlg.ShowDialog(this) == true)
+            Add(dlg.FileNames);
+    }
+    void Rescan()
+    {
+        if (Db.Items.Count == 0 && Pref.Folders.Count == 0)
+        {
+            ChooseFolder();
+            return;
+        }
+        var inputs = Pref.Folders.Concat(Db.Items.Where(m => !Pref.Folders.Any(p => m.FilePath.StartsWith(p.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))).Select(m => m.FilePath)).ToArray();
+        Add(inputs, true);
+    }
+    internal async void Add(string[] paths, bool rescan = false)
+    {
+        if (importing != null)
+        {
+            Toast("이미 영상을 확인하고 있습니다.");
+            return;
+        }
+        if (paths.Length == 0)
+            return;
+        importing = new();
+        var ct = importing.Token;
+        UpdateJob();
+        jobInfo.Text = "영상 파일을 확인하고 있습니다";
+        try
+        {
+            var progress = new Progress<string>(s => { if (!ct.IsCancellationRequested && importing != null) jobInfo.Text = s; });
+            var previous = Db.Items.Select(m => (m.Key, m.FilePath)).ToArray();
+            var result = await Task.Run(() => Scanner.Collect(paths, ct, progress), ct);
+            var missing = rescan ? await Task.Run(() => previous.Where(x => !File.Exists(x.FilePath)).Select(x => x.Key).ToHashSet(), ct) : null;
+            ct.ThrowIfCancellationRequested();
+            foreach (var path in paths.Where(Directory.Exists))
+            {
+                string absolute = Path.GetFullPath(path);
+                if (!Pref.Folders.Contains(absolute, StringComparer.OrdinalIgnoreCase))
+                    Pref.Folders.Add(absolute);
+            }
+            Db.SaveSettings();
+            if (Pref.FolderTag)
+                foreach (var v in result.Movies)
+                {
+                    string folder = Path.GetFileName(Path.GetDirectoryName(v.FilePath)) ?? "";
+                    if (folder != "" && !v.Tags.Contains(folder, StringComparer.OrdinalIgnoreCase))
+                        v.Tags = [.. v.Tags, folder];
+                }
+            int firstNew = Db.Items.Count;
+            var stats = Db.Import(result.Movies);
+            if (Pref.AutoCatalog && stats.Added > 0)
+                CatalogJobs.Submit(Db.Items.Skip(firstNew), translate: Pref.LocalizeCatalog);
+            if (missing != null)
+            {
+                foreach (var m in Db.Items)
+                {
+                    bool lost = missing.Contains(m.Key);
+                    if (lost != m.Unavailable)
+                    {
+                        m.Unavailable = lost;
+                        Db.Save(m);
+                    }
+                }
+            }
+            if (!rescan)
+                Navigate(Section.All);
+            else
+                Refresh(false);
+            if (result.Movies.Count == 0)
+                Toast(rescan ? "읽을 수 있는 영상이 없습니다. 폴더 위치를 확인하세요." : "추가할 영상 파일이 없습니다. 폴더와 파일 형식을 확인하세요.");
+            else
+                Toast($"새 영상 {stats.Added:N0}개   ·   기존 {stats.Existing:N0}개" + (result.Skipped > 0 ? $"   ·   건너뜀 {result.Skipped:N0}개" : "") + (missing?.Count > 0 ? $"   ·   연결 끊김 {missing.Count:N0}개" : ""));
+        }
+        catch (OperationCanceledException) { Toast("스캔을 중지했습니다."); }
+        catch (Exception ex) { Paths.Log("scan", ex); if (!closing) Sheet.Info(this, "영상을 추가하지 못했습니다", ex.Message); }
+        finally { importing?.Dispose(); importing = null; UpdateJob(); }
+    }
+    internal void Edit(Movie m)
+    {
+        if (Editing.Metadata(this, Db, m))
+            Refresh(false);
+    }
+    bool Connect(Movie movie)
+    {
+        var file = new OpenFileDialog { Title = "이 영상의 새 위치 선택", Filter = "영상 파일|" + Scanner.Pattern };
+        if (file.ShowDialog(this) != true)
+            return false;
+        if (movie.Size > 0 && movie.Size != new FileInfo(file.FileName).Length &&
+           !Sheet.Confirm(this, "기존 영상과 파일 크기가 다릅니다", "현재 배우와 태그, 별점, 재생 기록을 선택한 영상에 연결할까요?\n\n" + file.FileName, "연결"))
+            return false;
+        try
+        {
+            Db.Reconnect(movie, file.FileName);
+            Refresh(false);
+            return true;
+        }
+        catch (Exception ex) { Sheet.Info(this, "영상 연결", ex.Message); return false; }
+    }
+    internal void OpenMovie(Movie movie, bool captions = false, double? start = null, bool scenes = false, SceneMark? bookmark = null)
+    {
+        if (bookmark != null && (!ReferenceEquals(Db.FindMovie(movie.Key), movie) || !movie.Scenes.Contains(bookmark)))
+        {
+            Refresh(false);
+            Toast("북마크가 변경되어 목록을 새로 고쳤습니다.");
+            return;
+        }
+        if (importing != null)
+        {
+            Toast("스캔이 끝나면 재생할 수 있습니다.");
+            return;
+        }
+        if (!File.Exists(movie.FilePath))
+        {
+            movie.Unavailable = true;
+            Db.Save(movie);
+            if (!Sheet.Confirm(this, "영상의 위치가 바뀌었나요?", "이 경로에서 영상을 찾을 수 없습니다.\n\n" + movie.FilePath + "\n\n새 위치를 지정하면 현재 정보가 유지됩니다.", "다시 연결") || !Connect(movie))
+            {
+                Refresh(false);
+                return;
+            }
+        }
+        if (movie.Unavailable)
+        {
+            movie.Unavailable = false;
+            Db.Save(movie);
+            FileStateChanged();
+        }
+        foreach (var t in Tiles.Children.OfType<VideoTile>())
+            t.StopPreview();
+        foreach (var t in Tiles.Children.OfType<BookmarkTile>())
+            t.Frame.CancelPending();
+        var viewer = new Viewer(this, movie, captions, start, scenes, bookmark);
+        viewer.ShowDialog();
+        Refresh(false);
+    }
+    internal void More(Movie movie)
+    {
+        var w = new Sheet(this, "영상 메뉴", 440);
+        w.Body.Put(Txt(movie.DisplayTitle, 16, White, true, true).Space(0, 0, 0, 6));
+        w.Body.Put(Txt(movie.FilePath, 12, Dim, false, true).Space(0, 0, 0, 14));
+        Action? selected = null;
+        void LineButton(string icon, string label, Action callback, string style = "ghost")
+        {
+            var btn = w.Body.Put(ActionBtn(icon, label, () => { selected = callback; w.Finish(); }, style, 40));
+            btn.HorizontalContentAlignment = HorizontalAlignment.Left;
+        }
+        if (!movie.Unavailable)
+        {
+            if (movie.InProgress)
+                LineButton("clock", Times.Clock(movie.Resume) + "부터 이어보기", () => OpenMovie(movie, false, movie.Resume));
+            LineButton("play", "처음부터 재생", () => OpenMovie(movie, false, 0));
+            LineButton("bookmark", $"북마크와 챕터   ·   북마크 {movie.Scenes.Length}개", () => OpenMovie(movie, scenes: true));
+            LineButton("cc", "자막 만들기 및 편집", () => OpenMovie(movie, true));
+        }
+        if (movie.InProgress)
+            LineButton("clock", movie.HiddenFromWatching ? "이어보기에 다시 표시" : "이어보기에서만 제거",
+                () => ChangeOneHistory(movie, movie.HiddenFromWatching ? WatchChange.Show : WatchChange.Hide));
+        if (movie.HasHistory)
+            LineButton("history", "시청 기록 삭제", () => ChangeOneHistory(movie, WatchChange.Clear));
+        LineButton("info", "작품 정보 · FANZA 조회", () => ShowWork(this, movie));
+        LineButton("edit", "영상 정보 편집", () => Edit(movie));
+        LineButton("heart", movie.Favorite ? "즐겨찾기 해제" : "즐겨찾기 추가", () => { ToggleFavorite(movie); Refresh(false); });
+        if (File.Exists(movie.FilePath))
+            LineButton("folder", "파일 위치 열기", () => Reveal(movie.FilePath));
+        LineButton("refresh", "다른 위치로 연결", () => { if (Jobs.Applies(movie)) Toast("자막 작업을 먼저 마쳐 주세요."); else Connect(movie); });
+        w.Body.Put(Rule().Space(4, 8, 4, 8));
+        LineButton("trash", "목록에서 제외", () =>
+        {
+            if (Jobs.Applies(movie))
+            {
+                Toast("이 영상의 자막 작업을 먼저 마쳐 주세요.");
+                return;
+            }
+            if (!Sheet.Confirm(this, "목록에서 제외", "이 영상의 목록 정보와 재생 기록을 지울까요? 원본 영상과 자막 파일은 보존됩니다. 등록 폴더를 다시 스캔하면 빈 정보로 추가될 수 있습니다.", "제외", true))
+                return;
+            Db.Remove(movie);
+            Refresh(false);
+        }, "danger");
+        if (w.ShowDialog() == true)
+            selected?.Invoke();
+    }
+    void Help()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "사용법.html");
+        try
+        {
+            if (!File.Exists(path))
+                throw new FileNotFoundException("프로그램 폴더에서 사용법.html을 찾지 못했습니다.");
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex) { Sheet.Info(this, "사용 안내", ex.Message); }
+    }
+    void Settings()
+    {
+        var w = new Sheet(this, "설정 및 백업", 568);
+        w.Body.Put(Txt("재생 및 목록", 14, Green, true));
+        var preview = w.Body.Put(Check("표지에 마우스를 올리면 무음 미리보기", Pref.Preview).Space(0, 16));
+        var timelinePreview = w.Body.Put(Check("재생바 위에 마우스를 멈추면 장면 미리보기", Pref.TimelinePreview ?? Pref.Preview).Space(0, 15));
+        var resume = w.Body.Put(Check("마지막 위치에서 이어보기", Pref.Resume).Space(0, 15));
+        var folderTag = w.Body.Put(Check("새 영상에 바로 위 폴더 이름을 태그로 추가", Pref.FolderTag).Space(0, 15));
+        var cpu = w.Body.Put(Check("자막 생성과 작품 정보 번역에 CPU만 사용", Pref.Cpu).Space(0, 15));
+        var cardSize = Combo(["작게", "보통", "크게"], Pref.GridSize);
+        var pageSize = Combo(["24개", "48개", "72개", "96개"], Pref.PageSize / 24 - 1);
+        var opts = w.Body.Put(GridOf("* *").Space(0, 21));
+        opts.Put(Field("카드 크기", cardSize).Space(0, 0, 6));
+        opts.Put(Field("페이지당 항목", pageSize).Space(6), 1);
+        w.Body.Put(Rule().Space(0, 21, 0, 17));
+        w.Body.Put(Txt("등록 폴더", 14, Green, true));
+        var folders = Pref.Folders.ToList();
+        var rows = w.Body.Put(Col().Space(0, 9));
+        void Redraw()
+        {
+            rows.Children.Clear();
+            if (folders.Count == 0)
+                rows.Put(Txt("등록한 폴더가 없습니다.", 13, Dim));
+            foreach (var path in folders.ToArray())
+            {
+                var line = rows.Put(GridOf("* a"));
+                line.Put(Txt(path, 13, Soft).Hint(path));
+                line.Put(IconBtn("x", "다시 스캔할 폴더에서 제외", () => { folders.Remove(path); Redraw(); }, 30), 1);
+            }
+        }
+        Redraw();
+        w.Body.Put(Txt("폴더를 제외해도 기존 목록과 파일은 유지됩니다.", 12, Dim, true, true).Space(0, 7));
+        w.Body.Put(Rule().Space(0, 21, 0, 17));
+        w.Body.Put(Txt("작품 정보   ·   FANZA / DMM", 14, Green, true));
+        var automatic = w.Body.Put(Check("새 영상의 품번으로 표지·배우·소개 자동 조회", Pref.AutoCatalog).Space(0, 14));
+        var translate = w.Body.Put(Check("내 PC에서 제목과 소개를 한국어로 번역", Pref.LocalizeCatalog).Space(0, 14));
+        var genres = w.Body.Put(Check("FANZA 장르를 한국어 태그로 자동 등록", Pref.GenreTags).Space(0, 14));
+        var photos = w.Body.Put(Check("제공되는 배우 사진 받기 및 표시", Pref.CatalogPhotos).Space(0, 14));
+        var profiles = w.Body.Put(Check("자동 조회가 켜져 있으면 프로필을 열 때 누락된 배우 정보 받기", Pref.AutoProfiles).Space(0, 14));
+        w.Body.Put(Txt("작품은 상품 번호로, 프로필은 배우 번호로 FANZA에서 조회합니다. 파일명·경로, 영상과 직접 입력한 이름은 보내지 않습니다.", 13, Soft, false, true).Space(0, 10));
+        w.Body.Put(Rule().Space(0, 21, 0, 17));
+        w.Body.Put(Txt("데이터 관리", 14, Green, true));
+        w.Body.Put(Txt("백업에 작품 정보, 북마크와 구간, 배우 프로필과 활동명 연결, 이미지와 앱에서 만든 자막을 포함합니다. 영상 원본과 외부 파일은 직접 보관하세요.", 13, Soft, false, true).Space(0, 10));
+        w.Body.Put(Row(ActionBtn("download", "백업 저장", () => SaveBackup(w)).Space(0, 0, 6), ActionBtn("refresh", "백업 복원", () => RestoreBackup(w)).Space(0, 0, 6), ActionBtn("folder", "데이터 폴더", () => Reveal(Paths.Root))).Space(0, 13));
+        var footer = w.Body.Put(GridOf("* a").Space(0, 16));
+        footer.Put(Txt("MoaPlay 1.5.1   ·   Windows x64", 12, Dim));
+        footer.Put(Btn("사용 안내   F1", Help, "ghost", null, 30), 1);
+        w.Option("닫기");
+        w.Option("설정 저장", () =>
+        {
+            Pref.AutoProfiles = profiles.IsChecked == true;
+            Pref.CatalogPhotos = photos.IsChecked == true;
+            Pref.GenreTags = genres.IsChecked == true;
+            Pref.AutoCatalog = automatic.IsChecked == true;
+            Pref.LocalizeCatalog = translate.IsChecked == true;
+            Pref.Folders = folders;
+            Pref.Cpu = cpu.IsChecked == true;
+            Pref.Resume = resume.IsChecked == true;
+            Pref.GridSize = cardSize.SelectedIndex;
+            Pref.PageSize = (pageSize.SelectedIndex + 1) * 24;
+            Pref.FolderTag = folderTag.IsChecked == true;
+            Pref.Preview = preview.IsChecked == true;
+            Pref.TimelinePreview = timelinePreview.IsChecked == true;
+            Db.SaveSettings();
+            w.Finish();
+        }, true);
+        w.ShowDialog();
+        UpdateStoreButton();
+        Refresh(false);
+    }
+}
+

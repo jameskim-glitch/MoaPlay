@@ -1,0 +1,105 @@
+MoaPlay 1.5.0  •  Windows x64
+Third-party notices, component sources and build information
+
+The audio and video tools, models, fonts, libraries, and runtimes listed here
+remain the work of their respective authors. Local filenames below refer to
+the notices supplied with this copy. Playback, speech recognition and
+translation work locally.
+
+Optional FANZA / DMM product information
+----------------------------------------
+Online lookup is enabled for recognized codes in newly added files. It can
+be turned off in the FANZA panel. Requests use api.video.dmm.co.jp and
+DMM's image servers. Product information, photographs and package art are
+requested at runtime. No site media or site database is bundled.
+Profiles use public performer numbers from matched catalog entries.
+Opening the filmography queries the selected performer numbers. A verified
+number can also be supplied manually. The app compares product identifiers
+locally. Lists, cover images and translations use a separate, clearable
+cache. The app does not provide video streams for items outside the library.
+Manual aliases, grouping decisions, personal photos and text corrections
+are kept locally. The built-in title and synopsis phrase dictionary adapts
+earlier user-provided Japanese spelling rules. The demonstration portraits
+are original drawings created solely for testing and documentation.
+Korean genre labels use an included glossary and the local translation
+model. Users can correct translations and manage tags on this computer.
+Content ID prefix and numbering conventions were carried forward from
+JAVFanzaLocal 0.1.0, which credits ShowCover 2.8.11 for its CID rules.
+MoaPlay implements the lookup in C# and runs independently. Neither FANZA
+nor DMM sponsors or endorses this app. The catalog screenshots in the
+offline guide use fictional records and original demonstration artwork.
+
+Media playback and inspection
+-----------------------------
+libmpv-2.dll • mpv, MPlayer and mplayer2 contributors
+See mpv-COPYRIGHT.txt, mpv-GPL.txt and mpv-LGPL.txt.
+Source https://github.com/mpv-player/mpv
+Windows build scripts https://github.com/shinchiro/mpv-winbuild-cmake
+Binary build mpv-dev-x86_64-20261210-git-afd386480c.7z
+https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210
+Archive SHA256 9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5
+
+FFmpeg and ffprobe 9.1 essentials • FFmpeg developers and contributors
+Separate, unmodified command-line executables from the gyan.dev distribution.
+See FFmpeg-GPLv3.txt and the build information in ffmpeg -version.
+https://www.gyan.dev/ffmpeg/builds/
+https://ffmpeg.org/download.html
+https://git.ffmpeg.org/ffmpeg.git
+Archive SHA256 b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+
+Speech recognition and translation
+-----------------------------------
+Whisper large-v3-turbo • OpenAI • MIT, whisper-LICENSE.txt
+https://github.com/openai/whisper
+https://huggingface.co/openai/whisper-large-v3-turbo
+whisper.cpp GGML Q5_0 conversion • ggerganov, GGML contributors
+https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-large-v3-turbo-q5_0.bin
+https://github.com/ggml-org/whisper.cpp • see whispercpp-LICENSE.txt
+Whisper.net 1.9.6 • https://github.com/sandrohanea/whisper.net
+See Whisper.net.txt • runtime libraries for CPU and Vulkan.
+
+Silero VAD • Silero Team • MIT, silero-LICENSE.txt
+https://github.com/snakers4/silero-vad
+GGML conversion https://huggingface.co/ggml-org/whisper-vad/blob/main/ggml-silero-v6.2.0.bin
+The file is named silero.bin in this package.
+
+Tri-1.8B-Translation • Trillion Labs • Apache 2.0, Apache-2.0.txt
+https://huggingface.co/trillionlabs/Tri-1.8B-Translation
+Q6_K GGUF conversion by mradermacher
+https://huggingface.co/mradermacher/Tri-1.8B-Translation-GGUF/tree/2ea0edd4dac13a06e3acfd9cf01ebbf591420628
+This package uses the unmodified Q6_K file from that revision.
+LLamaSharp 1.1.2 • MIT, LLamaSharp.txt
+https://github.com/SciSharp/LLamaSharp
+llama.cpp • MIT, llama.cpp.txt
+https://github.com/ggml-org/llama.cpp
+
+Libraries, platform and fonts
+-----------------------------
+Microsoft .NET 10, Windows Desktop / WPF and .NET libraries
+https://github.com/dotnet/runtime • https://github.com/dotnet/wpf
+NET-Runtime.txt, WindowsDesktop.txt, NET-THIRD-PARTY-NOTICES.txt
+Microsoft.Data.Sqlite 10.0.16 • MIT, EFCore.txt
+https://github.com/dotnet/efcore
+SQLitePCLRaw 2.1.14 • Eric Sink and contributors • Apache 2.0, Apache-2.0.txt
+https://github.com/ericsink/SQLitePCL.raw • https://sqlite.org/
+CommunityToolkit.HighPerformance 8.4.2 • CommunityToolkit.md
+https://github.com/CommunityToolkit/dotnet
+System.Linq.Async and System.Interactive.Async • System.Linq.Async.txt
+https://github.com/dotnet/reactive
+The source archive contains the exact NuGet dependency lock file.
+Pretendard 1.3.9 • © 2021 Kil Hyung-jin and contributors
+SIL Open Font License 1.1 • pretendard-LICENSE.txt
+https://github.com/orioncactus/pretendard/tree/v1.3.9
+
+Optional sample
+---------------
+The sample uses original flat vector artwork and four Japanese sentences.
+The Japanese narration was synthesized with pyopenjtalk-plus and HTS Voice
+"Mei", released by the MMDAgent Project Team. Speech timing and pauses were
+adjusted, then encoded as AAC. The original voice model is not bundled.
+Copyright © 2009–2013 Nagoya Institute of Technology, Department of
+Computer Science. Attribution 3.0 Unported (CC BY 3.0).
+https://creativecommons.org/licenses/by/3.0/
+http://www.mmdagent.jp/ • see Mei-HTS-Voice.txt.
+https://github.com/tsukumijima/pyopenjtalk-plus
+
