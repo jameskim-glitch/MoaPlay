@@ -38,6 +38,8 @@ artifacts/
 *.7z
 *.bin
 *.gguf
+*.gguf.part
+*.safetensors
 
 # Keep local libraries, media, generated files and credentials private
 /data/

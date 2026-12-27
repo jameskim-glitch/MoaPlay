@@ -262,10 +262,10 @@ public sealed class CaptionTasks
         Changed?.Invoke();
     }
 
-    public Task Start(Movie movie, SpeechJob job, bool korean) =>
-        Busy || leaving ? Task.CompletedTask : Process(movie, job, korean, null);
+    public Task Start(Movie movie, SpeechJob job, bool korean, string? subtitleSource = null) =>
+        Busy || leaving ? Task.CompletedTask : Process(movie, job, korean, null, subtitleSource);
 
-    async Task Process(Movie movie, SpeechJob job, bool korean, CaptionTicket? ticket)
+    async Task Process(Movie movie, SpeechJob job, bool korean, CaptionTicket? ticket, string? subtitleSource = null)
     {
         using var operation = new CancellationTokenSource();
         cancel = operation;
@@ -273,7 +273,7 @@ public sealed class CaptionTasks
         CurrentKey = movie.Key;
         var originalPath = movie.FilePath;
         var selection = (movie.Subtitle, movie.SubHidden, movie.SubDelay);
-        string original = ticket?.Request.Source ?? movie.Subtitle;
+        string original = ticket?.Request.Source ?? subtitleSource ?? movie.Subtitle;
         string message = "자막 작업을 중지했습니다.";
         var state = CaptionState.Stopped;
         bool saved = false, translating = false;
@@ -359,13 +359,15 @@ public sealed class CaptionTasks
                     int p = offset + (int)(s.Percent * (100 - offset) / 100d);
                     Report($"{s.Message}   ·   {p}%", p);
                 });
-                Report("한국어 번역을 시작합니다", offset);
+                string model = CaptionModels.Name(job.Translation);
+                var linkedFile = db.ResolveTranslation(job.Translation);
+                Report($"{model} 한국어 번역을 시작합니다", offset);
                 var track = new TranslationProgress(progress);
-                var translations = await Task.Run(() => RunSpeech(job with { TranslateLines = rows }, track, ct), ct);
+                var translations = await Task.Run(() => RunSpeech(job with { TranslateLines = rows, LinkedFile = linkedFile }, track, ct), ct);
                 ct.ThrowIfCancellationRequested();
                 if (!SameTimes(rows, translations))
                     throw new IOException("자막 줄 수 또는 표시 시각이 일치하지 않아 번역 결과를 적용하지 않았습니다.");
-                SaveTrack(translations, "한국어 번역", "ko", track.OriginalCount);
+                SaveTrack(translations, "한국어 번역 · " + model, "ko", track.OriginalCount);
                 message = $"한국어 자막 {rows.Length:N0}줄을 저장했습니다.";
                 if (track.OriginalCount > 0)
                 {

@@ -93,8 +93,9 @@ public static partial class UiAudit
         Check(Wrap(longLine).Count(c => c == '\n') == 1 && Wrap("짧은 말") == "짧은 말", "two-line Korean wrapping");
 
         List<(string Input, string Context, bool Retry)> calls = [];
-        Task<string> Answer(string s, string prior, bool retry)
+        Task<string> Answer(string s, DialogueContext context, bool retry)
         {
+            string prior = context.Before;
             calls.Add((s, prior, retry));
             string reply = s switch
             {
@@ -126,7 +127,7 @@ public static partial class UiAudit
             new(11, 12, "どうぞ。"), new(13, 14, "お茶は？"), new(14, 15, "もう一度"), new(16, 17, "はい。"),
             new(19, 21, "- はい。\n- いいえ。"), new(21, 22, "失敗")];
         SpeechStatus? end = null;
-        var ko = await Translate.Lines(chat, "ja", TranslationMode.Context, Answer, p => end = p, ct);
+        var ko = await Translate.Lines(chat, "ja", TranslationMode.Context, Answer, p => end = p, ct, 1);
         Check(ko[1].Text == "그럼요." && ko[3].Text == "드세요." && ko[4].Text == "여기요.", "repeated replies use the correct preceding utterance");
         Check(ko[6].Text == "한 번만 더요." && ko[7].Text == "네." && ko[8].Text == "- 네.\n- 아니요.", "context retry and speaker preservation");
         Check(ko[9] == chat[9] && end is { Untranslated: 1, Percent: 100 }, "failed translation preserved and reported");

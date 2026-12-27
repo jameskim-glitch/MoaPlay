@@ -403,6 +403,7 @@ public sealed class Preferences
     public bool TranslateKorean { get; set; } = true;
     public RecognitionMode Recognition { get; set; }
     public TranslationMode Translation { get; set; }
+    public int ContextRadius { get; set; } = 2;
     public bool Vad { get; set; } = true;
     public List<string> Folders { get; set; } = [];
     public bool FolderTag

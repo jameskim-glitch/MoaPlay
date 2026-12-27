@@ -10,10 +10,10 @@ internal static class ReleaseNotes
 {
     // Kept with the executable so the installed version can be read offline.
     internal const string Current = """
-        - 일괄 자막 생성과 한국어 번역이 끝나면 PC를 자동 종료할 수 있습니다.
-        - 일괄 자막 설정이나 자막 작업 목록에서 켜세요. 이번 목록에만 적용되며, 처리 중 자동 절전을 막습니다.
-        - 종료 60초 전에 안내합니다. PC 종료 취소 버튼, Esc 또는 창 닫기로 취소할 수 있습니다.
-        - 실패하면 기본적으로 종료하지 않습니다. 한 편 이상 저장했다면 일부 실패해도 종료하도록 선택할 수 있습니다.
+        - ANIS GeTrans 0.2와 Hy-MT3 7B를 지원합니다. 자막 모델 관리에서 직접 받은 GGUF 파일을 연결하세요.
+        - ANIS와 Hy-MT3는 앞뒤 대사를 각각 1줄 또는 2줄까지 참고합니다. 한 줄씩 번역할 수도 있습니다.
+        - 자막 작업실의 번역 비교에서 같은 구간을 최대 100줄까지 나란히 보고 기본 모델을 지정하세요.
+        - 설정의 예문 비교로 영상 없이 시험할 수 있습니다. 새 모델 파일은 배포본에 포함되지 않습니다.
         """;
     internal sealed record Line(string Text, bool Header = false, bool Bullet = false);
     static readonly Regex Hidden = new(@"<!--[\s\S]*?-->|<[^<>\n]+>|[\p{Cc}\p{Cf}-[\n]]", RegexOptions.NonBacktracking);

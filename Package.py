@@ -69,7 +69,8 @@ def build_source(target):
             src = REPO / name
             require(src.is_file() and not src.is_symlink() and
                     not name.lower().endswith(('.log', '.db', '.sqlite', '.dll', '.exe', '.mp4', '.mkv', '.srt',
-                                               '.vtt', '.zip', '.pdb', '.user', '.key', '.pfx', '.pem')),
+                                               '.vtt', '.zip', '.pdb', '.user', '.key', '.pfx', '.pem',
+                                               '.gguf', '.gguf.part', '.safetensors', '.bin')),
                     'Do not package private or build files: ' + name)
             data = src.read_bytes()
             require(not re.search(rb'(?:ghp_|github_pat_|gho_|ghs_)[a-zA-Z0-9_]{28,}', data), 'Review ' + name)

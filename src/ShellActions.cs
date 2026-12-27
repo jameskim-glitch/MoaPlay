@@ -217,10 +217,11 @@ public partial class Shell
     {
         var w = new Sheet(this, "설정 및 백업", 568);
         UpdateSettingsRow(w);
-        var models = w.Body.Put(GridOf("* a").Space(0, 0, 0, 16));
+        var models = w.Body.Put(GridOf("* a a").Space(0, 0, 0, 16));
         models.Put(Col(Txt("자동 자막과 번역", 15, White, true),
-            Txt("음성 인식과 한국어 번역 모델 설치 및 검증", 13, Soft).Space(0, 5)));
-        models.Put(ActionBtn("cc", "자막 모델 관리", () => CaptionModelDialog.Show(w), "active"), 1);
+            Txt("모델 설치 및 외부 파일 연결", 13, Soft).Space(0, 5)));
+        models.Put(Btn("예문 비교", () => TranslationCompare.Sample(w, Db)).Space(0, 0, 7), 1);
+        models.Put(ActionBtn("cc", "자막 모델 관리", () => CaptionModelDialog.Show(w), "active"), 2);
         w.Body.Put(Rule().Space(0, 0, 0, 16));
         var manage = w.Body.Put(GridOf("* a").Space(0, 0, 0, 15));
         manage.Put(Col(Txt("개인정보 및 데이터 관리", 15, White, true),

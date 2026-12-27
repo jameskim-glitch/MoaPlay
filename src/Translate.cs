@@ -11,17 +11,30 @@ public static class Translate
 {
     public static string Model => CaptionModels.Tri.Local;
 
-    internal static string Prompt(string text, string source, bool hy, string previous, bool retry)
+    internal static string Prompt(string text, string source, TranslationMode mode, DialogueContext context, bool retry)
     {
         string phrase = Safe(text);
-        if (hy)
+        if (mode == TranslationMode.Anis)
         {
-            string instruction = previous.Length > 0 && text.Length > 5 ?
-                $"Previous line for reference only: {Safe(previous)}\nTranslate only the next subtitle into natural Korean. Preserve the original politeness. Do not add any words from the previous line. Output only the translation:" :
-                previous.Length > 0 ?
-                $"Previous line for reference: {Safe(previous)}\nTranslate only the next line of dialogue into natural spoken Korean. Only output the translation:" :
+            // GeTrans 0.2 infers the direction from the text. No translation
+            // instructions, system message or thinking channel in this template.
+            string line = context.Any ? "<tgt> " + phrase : phrase;
+            if (context.Before.Length > 0) line = "<prev> " + Safe(context.Before) + " " + line;
+            if (context.After.Length > 0) line += " <next> " + Safe(context.After);
+            return $"<|turn>user\n{line}<turn|>\n<|turn>model\n";
+        }
+        if (mode is TranslationMode.Context or TranslationMode.Hy7)
+        {
+            string reference = "";
+            if (context.Before.Length > 0) reference += $"Previous line(s): {Safe(context.Before)}\n";
+            if (context.After.Length > 0) reference += $"Next line(s): {Safe(context.After)}\n";
+            string instruction = context.Any ?
+                $"Context for reference only:\n{reference}\nTranslate ONLY the following {source} subtitle into natural Korean. Match the speaker's politeness. Do not translate the context. Output only the translation:" :
                 retry ? "Translate the following text into Korean. Note that you should only output the translated result without any additional explanation:" :
                 "Translate the following line of dialogue into natural Korean. Match the speaker's politeness. Only output the translation:";
+            // Tencent's 7B and 1.8B tokenizers use different control tokens.
+            if (mode == TranslationMode.Hy7)
+                return $"<|startoftext|>{instruction}\n\n{phrase}<|extra_0|>";
             return $"<｜hy_begin▁of▁sentence｜><｜hy_User｜>{instruction}\n\n{phrase}<｜hy_Assistant｜>";
         }
         string kind = retry ? "dialogue" : "text";
@@ -29,34 +42,49 @@ public static class Translate
     }
 
     public static async Task<List<Cue>> Korean(IReadOnlyList<Cue> input, string lang, bool cpu, Action<SpeechStatus> progress,
-        CancellationToken ct, TranslationMode mode = TranslationMode.Dialogue)
+        CancellationToken ct, TranslationMode mode = TranslationMode.Dialogue, int contextRadius = 2,
+        string? linkedFile = null, Cue[]? leading = null, Cue[]? trailing = null)
     {
         if (input.Count == 0)
             throw new InvalidDataException("번역할 대사가 없습니다.");
-        var model = CaptionModels.Translator(mode);
-        if (!File.Exists(model.Local))
-            throw new FileNotFoundException($"자막 모델 관리에서 {model.Name} 번역 모델을 먼저 받아 주세요.");
+        if (mode != TranslationMode.Catalog && !CaptionModels.Supports(mode, lang))
+            throw new InvalidDataException("선택한 번역 모델의 원본 언어를 확인하세요. ANIS는 일본어 자막만 지원합니다.");
+        string name = CaptionModels.Name(mode);
+        string file;
+        if (CaptionModels.Linked(mode))
+        {
+            if (string.IsNullOrWhiteSpace(linkedFile)) throw new InvalidDataException(CaptionLink.Missing(mode));
+            file = CaptionLink.Inspect(mode, linkedFile).FileName;
+        }
+        else
+        {
+            var model = CaptionModels.Translator(mode);
+            if (!model.Installed)
+                throw new FileNotFoundException($"자막 모델 관리에서 {name} 번역 모델을 먼저 받아 주세요.");
+            file = model.FileName;
+        }
         string source = lang switch { "en" => "English", "zh" => "Chinese", _ => "Japanese" };
-        progress(new(1, $"{model.Name} 한국어 번역 모델을 준비하고 있습니다"));
+        progress(new(1, $"{name} 한국어 번역 모델을 준비하고 있습니다"));
         NativeLibraryConfig.LLama.WithLogCallback((level, message) => { });
         NativeLibraryConfig.All.WithCuda(false).WithVulkan(!cpu).WithAutoFallback(true);
         // The worker's working directory is Engine, even for Unicode installation paths.
-        var options = new ModelParams(model.FileName) { ContextSize = 2048, GpuLayerCount = cpu ? 0 : 99,
+        var options = new ModelParams(file) { ContextSize = 2048, GpuLayerCount = cpu ? 0 : 99,
             Threads = Math.Clamp(Environment.ProcessorCount / 2, 2, 8), BatchSize = 512 };
         using var weights = LLamaWeights.LoadFromFile(options);
         var executor = new StatelessExecutor(weights, options) { ApplyTemplate = false };
 
-        async Task<string> Infer(string piece, string previous, bool retry)
+        async Task<string> Infer(string piece, DialogueContext context, bool retry)
         {
             ct.ThrowIfCancellationRequested();
             using var sampling = new GreedySamplingPipeline();
             var config = new InferenceParams
             {
                 SamplingPipeline = sampling, MaxTokens = Math.Clamp(piece.Length * 4 + 18, 36, 384),
-                AntiPrompts = ["<|im_end|>", "<|endoftext|>", "<|im_start|>", "<｜hy_place▁holder▁no▁2｜>", "<｜hy_User｜>"]
+                AntiPrompts = ["<|im_end|>", "<|endoftext|>", "<|im_start|>", "<｜hy_place▁holder▁no▁2｜>", "<｜hy_User｜>",
+                    "<turn|>", "<|turn>", "<|channel>", "<eos>", "<|eos|>", "<|extra_0|>", "<|startoftext|>"]
             };
             var buffer = new StringBuilder();
-            string prompt = Prompt(piece, source, model == CaptionModels.Hy, previous, retry);
+            string prompt = Prompt(piece, source, mode, context, retry);
             await foreach (string token in executor.InferAsync(prompt, config, ct))
             {
                 buffer.Append(token);
@@ -64,32 +92,33 @@ public static class Translate
             }
             return Output(buffer.ToString());
         }
-        return await Lines(input, lang, mode, Infer, progress, ct);
+        return await Lines(input, lang, mode, Infer, progress, ct, contextRadius, leading, trailing);
     }
 
     internal static async Task<List<Cue>> Lines(IReadOnlyList<Cue> input, string lang, TranslationMode mode,
-        Func<string, string, bool, Task<string>> infer, Action<SpeechStatus> progress, CancellationToken ct)
+        Func<string, DialogueContext, bool, Task<string>> infer, Action<SpeechStatus> progress, CancellationToken ct,
+        int contextRadius = 2, Cue[]? leading = null, Cue[]? trailing = null)
     {
-        var memo = new Dictionary<(string Text, string Before), (string Output, bool Original)>();
+        var memo = new Dictionary<(string Text, DialogueContext Context), (string Output, bool Original)>();
         var result = new List<Cue>(input.Count);
         int flags = 0;
         bool catalog = mode == TranslationMode.Catalog;
-        bool context = mode == TranslationMode.Context;
+        bool context = CaptionModels.Surround(mode) && contextRadius > 0;
 
-        async Task<(string, bool)> Phrase(string piece, string before, string last)
+        async Task<(string, bool)> Phrase(string piece, DialogueContext around, string last)
         {
             if (!Needs(piece)) return (piece, false);
             if (piece.Length > 400) return (piece, true);
-            if (memo.TryGetValue((piece, before), out var cached)) return cached;
-            string ko = await infer(piece, before, false);
-            if (!Usable(piece, ko, before.Length == 0 ? "" : last))
+            if (memo.TryGetValue((piece, around), out var cached)) return cached;
+            string ko = await infer(piece, around, false);
+            if (!Usable(piece, ko, around.Before.Length == 0 ? "" : last) || !ContextFits(piece, ko, around))
             {
                 // Discard both context and any extra utterance on a bad response.
-                ko = await infer(piece, "", before.Length == 0);
-                if (!Usable(piece, ko)) return memo[(piece, before)] = (piece, true);
+                ko = await infer(piece, DialogueContext.Empty, !around.Any);
+                if (!Usable(piece, ko)) return memo[(piece, around)] = (piece, true);
             }
             if (memo.Count > 4096) memo.Clear();
-            return memo[(piece, before)] = (Clean(ko), false);
+            return memo[(piece, around)] = (Clean(ko), false);
         }
 
         void Add(Cue row, string text, bool preserved = false)
@@ -116,7 +145,7 @@ public static class Translate
                 string other = Clean(next.Text);
                 if (Joins(text, other, lang))
                 {
-                    string raw = await infer(text + " " + Divider + " " + other, "", false);
+                    string raw = await infer(text + " " + Divider + " " + other, DialogueContext.Empty, false);
                     if (Pair(raw, text, other, out string first, out string second))
                     {
                         Add(row, Wrap(first));
@@ -126,16 +155,8 @@ public static class Translate
                     }
                 }
             }
-            string before = "", last = "";
-            if (context && i > 0 && UseContext(text) && Adjacent(input[i - 1], row, 3))
-            {
-                string prior = Clean(input[i - 1].Text);
-                if (prior.Length is > 0 and <= 100 && Needs(prior) && prior != text)
-                {
-                    before = prior;
-                    last = Clean(result[^1].Text);
-                }
-            }
+            var around = context ? Surrounding(input, i, contextRadius, leading, trailing) : DialogueContext.Empty;
+            string last = around.Before.Length > 0 && i > 0 ? Clean(result[^1].Text) : "";
 
             // Preserve two-speaker cues without turning normal SRT line wrapping
             // into separate utterances. Never re-time or coalesce source cues.
@@ -152,10 +173,10 @@ public static class Translate
                 foreach (var piece in Pieces(dialogue))
                 {
                     ct.ThrowIfCancellationRequested();
-                    var (ko, kept) = await Phrase(piece, before, last);
+                    var (ko, kept) = await Phrase(piece, around, last);
                     parts.Add(ko);
                     original |= kept;
-                    before = "";
+                    around = DialogueContext.Empty;
                 }
                 output.Add(prefix + string.Join(" ", parts));
             }

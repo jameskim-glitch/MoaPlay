@@ -16,8 +16,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>MoaPlay</AssemblyName>
     <RootNamespace>MoaPlay</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon Condition="Exists('Assets\MoaPlay.ico')">Assets\MoaPlay.ico</ApplicationIcon>
-    <Version>1.10.0</Version>
+    <Version>1.11.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>모아플레이</Product>
     <Description>모아플레이 · 영상 라이브러리와 작품 정보</Description>

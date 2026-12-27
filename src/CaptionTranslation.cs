@@ -2,6 +2,12 @@ using System.Text.RegularExpressions;
 
 namespace MoaPlay;
 
+internal readonly record struct DialogueContext(string Before, string After)
+{
+    internal static readonly DialogueContext Empty = new("", "");
+    internal bool Any => Before.Length > 0 || After.Length > 0;
+}
+
 // Helpers for timed dialogue only. Catalog names, descriptions and genres must
 // never inherit a previous item's dialogue, line wrapping or speaker.
 internal static class CaptionTranslation
@@ -19,13 +25,14 @@ internal static class CaptionTranslation
     internal static bool Hangul(char c) => c is >= '가' and <= '힣' or >= 'ㄱ' and <= 'ㅣ';
     internal static bool Needs(string s) => s.Any(c => char.IsLetter(c) && !Hangul(c));
 
-    internal static string Safe(string s) => s.Replace("<|", "〈|").Replace("|>", "|〉")
-        .Replace("<｜", "〈｜").Replace("｜>", "｜〉").Replace("<ko>", "〈ko〉");
+    internal static string Safe(string s) => s.Replace('<', '〈').Replace('>', '〉');
     internal static string Output(string s)
     {
         int marker = s.IndexOf("<|", StringComparison.Ordinal);
         if (marker >= 0) s = s[..marker];
         marker = s.IndexOf("<｜", StringComparison.Ordinal);
+        if (marker >= 0) s = s[..marker];
+        marker = s.IndexOf("<turn|>", StringComparison.Ordinal);
         if (marker >= 0) s = s[..marker];
         s = s.Trim();
         if (s.StartsWith("<ko>", StringComparison.Ordinal)) s = s[4..].TrimStart();
@@ -40,6 +47,8 @@ internal static class CaptionTranslation
             translation.Contains("-->") || translation.Contains("<ko>") || translation.Contains("**") ||
             translation.Contains("Translate the", StringComparison.OrdinalIgnoreCase) ||
             translation.Contains("Previous line", StringComparison.OrdinalIgnoreCase) ||
+            translation.Contains("Next line", StringComparison.OrdinalIgnoreCase) ||
+            translation.Contains("<prev>") || translation.Contains("<next>") || translation.Contains("<tgt>") ||
             translation.Contains("번역 결과:") || translation.Contains("한국어 번역:") ||
             translation.Any(c => c is >= '\u3041' and <= '\u3096' or >= '\u30A1' and <= '\u30FA' or '\uFFFD')) return false;
         // Do not allow a response to silently lose an ID, year or clock value.
@@ -84,6 +93,60 @@ internal static class CaptionTranslation
     internal static bool Adjacent(Cue first, Cue second, double gap) =>
         second.Start - first.End >= -.04 && second.Start - first.End <= gap &&
         first.Text.IndexOfAny(['\n', '♪', '♫', '⟦', '⟧']) < 0 && second.Text.IndexOfAny(['\n', '♪', '♫', '⟦', '⟧']) < 0;
+
+    // Neighbours are original subtitle text only. A preview can borrow cues
+    // outside its selection but never emits or modifies them.
+    internal static DialogueContext Surrounding(IReadOnlyList<Cue> rows, int index, int radius,
+        Cue[]? leading = null, Cue[]? trailing = null)
+    {
+        string target = Clean(rows[index].Text);
+        if (radius <= 0 || !UseContext(target) || !Continuous(rows[index])) return DialogueContext.Empty;
+        Cue? At(int i)
+        {
+            if (i < 0) return leading != null && leading.Length + i >= 0 ? leading[leading.Length + i] : null;
+            if (i >= rows.Count) return trailing != null && i - rows.Count < trailing.Length ? trailing[i - rows.Count] : null;
+            return rows[i];
+        }
+        static bool Continuous(Cue cue)
+        {
+            if (cue.Text.IndexOfAny(['♪', '♫', '⟦', '⟧']) >= 0) return false;
+            string s = Clean(cue.Text);
+            return s.Length is > 0 and <= 100 && !"-–—【（([".Contains(s[0]) &&
+                !cue.Text.ReplaceLineEndings("\n").Split('\n').Skip(1).Any(l => l.TrimStart() is { Length: > 0 } t && "-–—".Contains(t[0]));
+        }
+        string Side(int step)
+        {
+            var side = new List<string>();
+            var near = rows[index];
+            for (int n = 1; n <= Math.Min(radius, 2); n++)
+            {
+                var far = At(index + step * n);
+                if (far == null || !Continuous(far)) break;
+                double gap = step < 0 ? near.Start - far.End : far.Start - near.End;
+                string line = Clean(far.Text);
+                if (gap is < -.04 or >= 3 || !Needs(line) || line == target) break;
+                side.Add(line);
+                near = far;
+            }
+            if (step < 0) side.Reverse();
+            return string.Join(" ", side);
+        }
+        return new(Side(-1), Side(1));
+    }
+
+    internal static bool ContextFits(string original, string output, DialogueContext context)
+    {
+        if (!context.Any) return true;
+        if (output.Contains('\n') || DetachedParticle(output) || output.Length > original.Length * 2 + 10 ||
+            original.Count(IsEnd) <= 1 && output.Count(IsEnd) > 1) return false;
+        // Reject numbers brought in from either neighbour. The independent
+        // retry can still spell out or normalize a number in the target itself.
+        string n = original.Normalize(System.Text.NormalizationForm.FormKC);
+        string other = (context.Before + " " + context.After).Normalize(System.Text.NormalizationForm.FormKC);
+        foreach (Match digit in Digits.Matches(output.Normalize(System.Text.NormalizationForm.FormKC)))
+            if (!n.Contains(digit.Value) && other.Contains(digit.Value)) return false;
+        return true;
+    }
 
     internal static bool Joins(string first, string second, string lang)
     {

@@ -5,15 +5,16 @@ using Microsoft.Data.Sqlite;
 namespace MoaPlay;
 
 internal sealed record BatchOptions(string Language, bool Cpu, bool Detect, int Audio, RecognitionMode Recognition,
-    TranslationMode Translation, bool Korean, bool TranslateOnly, bool SkipExisting)
+    TranslationMode Translation, bool Korean, bool TranslateOnly, bool SkipExisting, int ContextRadius = 2)
 {
     internal bool Valid => Speech.Languages.Contains(Language) && Enum.IsDefined(Recognition)
-        && Translation is TranslationMode.Dialogue or TranslationMode.Context or TranslationMode.Independent
-        && Audio is >= -1 and <= 255 && (!TranslateOnly || Korean) && (!Korean || Language is "ja" or "en" or "zh");
+        && CaptionModels.Modes.Contains(Translation) && ContextRadius is >= 0 and <= 2
+        && Audio is >= -1 and <= 255 && (!TranslateOnly || Korean) && (!Korean || CaptionModels.Supports(Translation, Language));
     internal SpeechJob Job(string path) => new(path, Language, Cpu, Detect: Detect, Audio: Audio,
-        Recognition: Recognition, Translation: Translation);
+        Recognition: Recognition, Translation: Translation, ContextRadius: ContextRadius);
     internal string LanguageName => Speech.LanguageLabels[Array.IndexOf(Speech.Languages, Language)];
-    internal string Description => LanguageName + (TranslateOnly ? " 자막 → 한국어" : Korean ? " 음성 → 원문 + 한국어" : " 음성 → 원문");
+    internal string Description => LanguageName + (TranslateOnly ? " 자막 → 한국어" : Korean ? " 음성 → 원문 + 한국어" : " 음성 → 원문") +
+        (Korean ? " · " + CaptionModels.Name(Translation) : "");
 }
 
 // Keep unfinished work in this library, never in a portable backup. A resumed

@@ -39,9 +39,10 @@ public partial class Viewer
     internal void BuildCaptions()
     {
         var root = right.Put(GridOf("*", "a a a a a a * a").Space(16, 11, 16, 14));
-        var caption = root.Put(GridOf("* a"));
+        var caption = root.Put(GridOf("* a a"));
         caption.Put(Head("자막 작업실", 18));
-        caption.Put(IconBtn("x", "자막 패널 닫기", TogglePanel, 30), 1);
+        caption.Put(Btn("번역 비교", CompareCaptions, "active", null, 30).Space(0, 0, 6), 1);
+        caption.Put(IconBtn("x", "자막 패널 닫기", TogglePanel, 30), 2);
         var top = root.Put(GridOf("* a a").Space(0, 10, 0, 8), 0, 1);
         convert.Click += (_, _) => GenerateDialog();
         convert.Padding = new(7, 4, 7, 4);
@@ -461,6 +462,26 @@ public partial class Viewer
         delayValue.Text = Movie.SubDelay.ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture) + "초";
         engine?.Set("sub-delay", Media.Num(Movie.SubDelay));
     }
+    string? LinkedOriginal => newTrack ? null : Movie.Tracks.FirstOrDefault(t => t.File == loadedPath)?.SourceFile;
+    void CompareCaptions()
+    {
+        if (!CommitFields()) return;
+        if (engine != null) engine.Paused = true;
+        if (LinkedOriginal != null && sourceLines.Count == 0)
+        {
+            ShowMessage("연결된 원문이 없습니다. 원본 자막을 열어 주세요.", true);
+            return;
+        }
+        var rows = sourceLines.Count > 0 ? sourceLines.ToArray() : cues.ToArray();
+        if (!rows.Any(c => CaptionTranslation.Needs(CaptionTranslation.Clean(c.Text))))
+        {
+            ShowMessage("일본어·영어·중국어 원문 자막을 열거나 먼저 자동 자막을 만들어 주세요.");
+            return;
+        }
+        double time = editing >= 0 && editing < cues.Count ? cues[editing].Start : (engine?.Time ?? 0) - Movie.SubDelay;
+        int index = Enumerable.Range(0, rows.Length).MinBy(i => Math.Abs(rows[i].Start - time));
+        new TranslationCompare(this, Db, rows, index, sourceLines.Count > 0 ? "연결된 원문" : "현재 자막").ShowForm();
+    }
     void GenerateDialog()
     {
         if (Jobs.Busy)
@@ -483,7 +504,13 @@ public partial class Viewer
             return;
         }
         Db.SaveSettings();
-        _ = Jobs.Start(Movie, options.Job(Movie.FilePath, engine?.Time ?? 0, cues), options.Translate);
+        if (options.TranslateOnly && LinkedOriginal != null && sourceLines.Count == 0)
+        {
+            ShowMessage("연결된 원문이 없습니다. 원본 자막을 열어 주세요.", true);
+            return;
+        }
+        var job = options.Job(Movie.FilePath, engine?.Time ?? 0, sourceLines.Count > 0 ? sourceLines : cues);
+        _ = Jobs.Start(Movie, job, options.Translate, options.TranslateOnly ? LinkedOriginal : null);
     }
     void OnProgress()
     {

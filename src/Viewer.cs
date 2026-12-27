@@ -12,7 +12,7 @@ namespace MoaPlay;
 public partial class Viewer : FrameWindow
 {
     readonly Shell shell;
-    Library Db => shell.Db;
+    internal Library Db => shell.Db;
     CaptionTasks Jobs => shell.Jobs;
     Preferences Pref => Db.Settings;
     internal Movie Movie { get; private set; }
