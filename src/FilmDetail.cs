@@ -36,7 +36,7 @@ internal sealed partial class FilmWindow
             var large = new Sheet(s, row.Code + "   ·   표지", Math.Min(1000, SystemParameters.WorkArea.Width - 56));
             large.Body.Put(new Image { Source = art.Source, MaxHeight = Math.Max(190, SystemParameters.WorkArea.Height - 285), Stretch = Stretch.Uniform });
             large.Option("닫기");
-            large.ShowDialog();
+            large.ShowForm();
         }, "", null, 199).At(HorizontalAlignment.Stretch, VerticalAlignment.Top));
         expand.Background = Paint("#10151C");
         expand.HorizontalContentAlignment = HorizontalAlignment.Stretch;

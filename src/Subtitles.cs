@@ -119,6 +119,26 @@ public static class Speech
     static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
     public static readonly string[] Languages = ["auto", "ja", "ko", "en", "zh", "es", "fr", "de", "ru", "th", "vi"];
     public static readonly string[] LanguageLabels = ["자동 감지", "일본어", "한국어", "영어", "중국어", "스페인어", "프랑스어", "독일어", "러시아어", "태국어", "베트남어"];
+    internal static int SelectAudio(SpeechJob job, IReadOnlyList<string> tracks)
+    {
+        if (tracks.Count == 0) throw new InvalidDataException("이 영상에는 인식할 오디오 트랙이 없습니다.");
+        if (job.Audio >= 0)
+        {
+            if (job.Audio >= tracks.Count) throw new InvalidDataException($"음성 트랙 {job.Audio + 1}번이 없습니다.");
+            return job.Audio;
+        }
+        for (int i = 0; i < tracks.Count; i++)
+        {
+            string code = tracks[i].Trim().ToLowerInvariant().Split('-', '_')[0] switch
+            {
+                "jpn" => "ja", "kor" => "ko", "eng" => "en", "zho" or "chi" => "zh",
+                "spa" => "es", "fra" or "fre" => "fr", "deu" or "ger" => "de",
+                "rus" => "ru", "tha" => "th", "vie" => "vi", var other => other
+            };
+            if (job.Language != "auto" && job.Language == code) return i;
+        }
+        return 0;
+    }
     public static async Task<List<Cue>> Recognize(SpeechJob job, Action<SpeechStatus> progress, CancellationToken ct)
     {
         if (!File.Exists(job.FilePath) || !Scanner.Video(job.FilePath))
@@ -128,9 +148,9 @@ public static class Speech
             throw new InvalidDataException("음성 인식 모델이 없습니다. 자막 모델 관리에서 파일을 확인해 주세요.");
         if (!Languages.Contains(job.Language))
             throw new InvalidDataException("인식할 언어를 선택하세요.");
-        var info = await Media.Probe(job.FilePath, ct);
-        if (!info.Audio)
-            throw new InvalidDataException("이 영상에는 인식할 오디오 트랙이 없습니다.");
+        var tracks = new List<string>();
+        var info = await Media.Probe(job.FilePath, ct, tracks);
+        int audio = SelectAudio(job, tracks);
         double full = Math.Max(0, info.Duration - job.Offset);
         if (job.Length > 0)
             full = full > 0 ? Math.Min(full, job.Length) : job.Length;
@@ -154,7 +174,7 @@ public static class Speech
         var args = new List<string> { "-v", "error", "-nostdin", "-threads", "2", "-protocol_whitelist", "file,pipe,crypto,data", "-ss", Media.Num(job.Offset), "-i", job.FilePath };
         if (job.Length > 0)
             args.AddRange(["-t", Media.Num(job.Length)]);
-        args.AddRange(["-map", "0:a:" + Math.Clamp(job.Audio, 0, 255).ToString(CultureInfo.InvariantCulture), "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-af", "aresample=async=1:first_pts=0", "-f", "f32le", "pipe:1"]);
+        args.AddRange(["-map", "0:a:" + audio.ToString(CultureInfo.InvariantCulture), "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-af", "aresample=async=1:first_pts=0", "-f", "f32le", "pipe:1"]);
         using var ff = Media.Launch(Paths.Ffmpeg, args.ToArray());
         using var reg = ct.Register(() => Media.Stop(ff));
         var lines = new List<Cue>();
@@ -391,7 +411,7 @@ public static class Speech
             token.ThrowIfCancellationRequested();
             if (worker.ExitCode != 0)
             {
-                if (status?.Failed == true && (status.Message.StartsWith("대사") || status.Message.Contains("오디오")))
+                if (status?.Failed == true && (status.Message.StartsWith("대사") || status.Message.Contains("오디오") || status.Message.StartsWith("음성 트랙")))
                     throw new InvalidDataException(status!.Message);
                 throw new IOException(status?.Failed == true ? status.Message : "자막 작업이 중단됐습니다. CPU 모드로 다시 시도하세요.");
             }

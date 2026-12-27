@@ -30,7 +30,7 @@ public partial class Shell
         }
         if (scope == HistoryScope.Watching && !Db.Items.Any(m => m.OnWatchingList) && Db.Items.Any(m => m.HiddenFromWatching))
             scope = HistoryScope.Hidden;
-        new HistoryDialog(this, scope).Window.ShowDialog();
+        new HistoryDialog(this, scope).Window.ShowForm();
         Refresh(false);
     }
 
@@ -55,7 +55,10 @@ public partial class Shell
         }
         try
         {
-            return Db.ChangeHistory(items, change);
+            int affected = Db.ChangeHistory(items, change);
+            if (PlayerWindow is { } player && items.Contains(player.Movie))
+                player.HistoryChanged(change);
+            return affected;
         }
         catch (Exception ex)
         {

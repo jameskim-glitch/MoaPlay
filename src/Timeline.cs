@@ -237,7 +237,7 @@ public partial class Viewer
         }
         Tell(change > 0 ? $"+{change}초" : $"{change}초");
     }
-    void JumpToTime()
+    internal void JumpToTime()
     {
         if (seeking || !CanScrub())
             return;
@@ -281,7 +281,7 @@ public partial class Viewer
             }, true).IsDefault = true;
             sheet.Loaded += (_, _) => { field.Focus(); field.SelectAll(); };
             field.TextChanged += (_, _) => sheet.Warn("");
-            if (sheet.ShowDialog() == true && !closed)
+            if (sheet.ShowForm() == true && !closed)
                 SeekTo(destination);
         }
         finally

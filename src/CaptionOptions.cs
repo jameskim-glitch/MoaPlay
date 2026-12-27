@@ -9,17 +9,41 @@ internal sealed class CaptionOptions
     internal readonly Sheet Window;
     internal readonly ComboBox Language, Scope, Audio, Recognition, Translation;
     internal readonly CheckBox Korean, Detect, Cpu;
-    internal bool TranslateOnly => Scope.SelectedIndex == 2;
+    readonly bool isBatch;
+    internal readonly CheckBox Skip = Check("완성된 자막 건너뛰기", true);
+    internal bool TranslateOnly => Scope.SelectedIndex == (isBatch ? 1 : 2);
     internal bool Translate => TranslateOnly || (Source is "ja" or "en" or "zh" && Korean.IsChecked == true);
     RecognitionMode RecognitionChoice => (RecognitionMode)Recognition.SelectedIndex;
     TranslationMode TranslationChoice => (TranslationMode)Translation.SelectedIndex;
     string Source => Speech.Languages[Language.SelectedIndex];
 
-    internal CaptionOptions(Window owner, Preferences prefs, bool hasCues, string[] audio, int selected)
+    internal CaptionOptions(Window owner, Preferences prefs, bool hasCues, string[] audio, int selected,
+        IReadOnlyList<Movie>? batch = null, bool append = false)
     {
-        Window = new Sheet(owner, "자동 자막 만들기", 538);
+        isBatch = batch != null;
+        Window = new Sheet(owner, isBatch ? "일괄 자막 설정" : "자동 자막 만들기", isBatch ? 598 : 538);
         var body = Window.Body;
-        Scope = Combo(hasCues ? ["영상 전체 음성 인식", "현재 위치부터 1분만 시험", "현재 자막을 한국어로 번역"] :
+        if (batch != null)
+        {
+            var summary = body.Put(GridOf("* a").Space(0, 0, 0, 14));
+            summary.Put(Txt($"선택한 영상 {batch.Count:N0}개", 16, Green, true));
+            var list = new ListBox { ItemsSource = batch, DisplayMemberPath = nameof(Movie.DisplayTitle),
+                Height = 119, Background = Paint(Bg), BorderThickness = new(0), Foreground = Paint(White),
+                ItemContainerStyle = (Style)Application.Current.FindResource("CaptionRow") };
+            ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+            var area = body.Put(Box(list, Bg, 8, Line, 4).Space(0, 0, 0, 14));
+            area.ShowIf(false);
+            var reveal = summary.Put(Btn("선택 목록 보기", null, "ghost", null, 30), 1);
+            reveal.Click += (_, _) =>
+            {
+                bool show = area.Visibility != Visibility.Visible;
+                area.ShowIf(show);
+                reveal.Content = show ? "목록 접기" : "선택 목록 보기";
+            };
+            audio = ["원본 언어와 일치하는 트랙 우선  ·  없으면 첫 번째", "첫 번째 음성 트랙", "두 번째 음성 트랙", "세 번째 음성 트랙"];
+        }
+        Scope = Combo(isBatch ? ["영상 전체 음성 인식", "기존 자막만 한국어로 번역"] :
+            hasCues ? ["영상 전체 음성 인식", "현재 위치부터 1분만 시험", "현재 자막을 한국어로 번역"] :
             ["영상 전체 음성 인식", "현재 위치부터 1분만 시험"]);
         Language = Combo(Speech.LanguageLabels, Math.Max(0, Array.IndexOf(Speech.Languages, prefs.Lang)));
         var first = body.Put(GridOf("* 158"));
@@ -36,12 +60,18 @@ internal sealed class CaptionOptions
             prefs.Translation is TranslationMode.Context or TranslationMode.Independent ? (int)prefs.Translation : 0);
         if (!CaptionModels.Tri.Installed && CaptionModels.Hy.Installed) Translation.SelectedIndex = 1;
         Korean = body.Put(Check("한국어로 번역하고 원문도 보관",
-            prefs.TranslateKorean && CaptionModels.Translator(TranslationChoice).Installed).Space(0, 18));
+            prefs.TranslateKorean && (isBatch || CaptionModels.Translator(TranslationChoice).Installed)).Space(0, 18));
         var chooseTranslation = body.Put(Field("한국어 번역", Translation).Space(0, 13));
         var translationHelp = body.Put(Txt("", 13, Soft, false, true).Space(0, 7));
         var technical = body.Put(GridOf("* a").Space(0, 18));
         Detect = technical.Put(Check("말소리 구간만 인식", prefs.Vad));
         Cpu = technical.Put(Check("CPU만 사용", prefs.Cpu), 1);
+        var batchHint = Txt("", 13, Soft, false, true);
+        if (isBatch)
+        {
+            body.Put(Skip.Space(0, 15));
+            body.Put(batchHint.Space(0, 7)).LineHeight = 20;
+        }
         body.Put(Rule().Space(0, 17, 0, 14));
         var bottom = body.Put(GridOf("* a"));
         var status = bottom.Put(Txt("", 13, Soft, false, true).Space(0, 0, 12));
@@ -77,6 +107,13 @@ internal sealed class CaptionOptions
                 _ => "작은 목소리를 보정하고 말이 끊기는 지점에서 자막을 나눕니다."
             };
             chooseTranslation.ShowIf(Translate);
+            if (isBatch)
+            {
+                Skip.Content = Translate ? "완성된 한국어 번역이 있는 영상 건너뛰기" : "선택한 언어의 원문을 이미 만든 영상 건너뛰기";
+                batchHint.Text = TranslateOnly
+                    ? "선택한 SRT·VTT나 번역본에 연결된 원문을 씁니다. 한국어 파일이 선택된 경우 원본 언어의 자막을 찾습니다. 원문이 없으면 다음 영상으로 넘어갑니다."
+                    : "모아플레이에서 완성한 자막만 건너뜁니다. 1분 시험 자막과 외부 자막은 유지하고 새 사본으로 저장합니다.";
+            }
             translationHelp.ShowIf(Translate || !supported);
             translationHelp.Text = !supported ? "한국어 번역은 일본어, 영어, 중국어를 지정하면 사용할 수 있습니다." :
                 TranslationChoice switch
@@ -88,6 +125,7 @@ internal sealed class CaptionOptions
             string missing = Missing();
             status.Foreground = Paint(missing == "" ? Soft : Amber);
             status.Text = missing != "" ? $"자막 모델 관리에서 {missing} 모델을 받아 주세요." :
+                isBatch ? "한 편씩 이 PC에서 처리합니다.\n진행 중에도 영상을 볼 수 있습니다." :
                 "이 PC에서만 처리합니다.\n기존 자막을 유지하고 새 자막으로 저장합니다.";
         }
         foreach (var selector in new[] { Scope, Language, Recognition, Translation })
@@ -95,7 +133,7 @@ internal sealed class CaptionOptions
         Korean.Click += (_, _) => Refresh();
         Refresh();
         Window.Option("취소");
-        Window.Option("시작", () =>
+        Window.Option(isBatch ? append ? "작업 목록에 추가" : "일괄 시작" : "시작", () =>
         {
             if (TranslateOnly && Source is not ("ja" or "en" or "zh"))
             {
@@ -116,6 +154,9 @@ internal sealed class CaptionOptions
             Window.Finish();
         }, true);
     }
+
+    internal BatchOptions Batch() => new(Source, Cpu.IsChecked == true, Detect.IsChecked == true, Audio.SelectedIndex - 1,
+        RecognitionChoice, TranslationChoice, Translate, TranslateOnly, Skip.IsChecked == true);
 
     internal SpeechJob Job(string file, double position, IEnumerable<Cue> cues) =>
         new(file, Source, Cpu.IsChecked == true, Scope.SelectedIndex == 1 ? position : 0, Scope.SelectedIndex == 1 ? 60 : 0,

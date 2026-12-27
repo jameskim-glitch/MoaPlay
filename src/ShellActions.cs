@@ -33,7 +33,7 @@ public partial class Shell
     }
     internal async void Add(string[] paths, bool rescan = false)
     {
-        if (MaintenanceActive || RestartRequired) return;
+        if (HasPrompt || MaintenanceActive || RestartRequired) return;
         if (importing != null)
         {
             Toast("이미 영상을 확인하고 있습니다.");
@@ -68,6 +68,7 @@ public partial class Shell
                 }
             int firstNew = Db.Items.Count;
             var stats = Db.Import(result.Movies);
+            PlayerWindow?.RebindAfterScan();
             if (Pref.AutoCatalog && stats.Added > 0)
                 CatalogJobs.Submit(Db.Items.Skip(firstNew), translate: Pref.LocalizeCatalog);
             if (missing != null)
@@ -102,6 +103,7 @@ public partial class Shell
     }
     bool Connect(Movie movie)
     {
+        if (ProtectedMovie(movie)) return false;
         var file = new OpenFileDialog { Title = "이 영상의 새 위치 선택", Filter = "영상 파일|" + Scanner.Pattern };
         if (file.ShowDialog(this) != true)
             return false;
@@ -118,6 +120,13 @@ public partial class Shell
     }
     internal void OpenMovie(Movie movie, bool captions = false, double? start = null, bool scenes = false, SceneMark? bookmark = null)
     {
+        if (closing || HasPrompt || MaintenanceActive || RestartRequired || PendingInstall != null || switchingPlayer) return;
+        if (!ReferenceEquals(Db.FindMovie(movie.Key), movie))
+        {
+            Refresh(false);
+            Toast("목록이 변경됐습니다. 영상을 다시 선택하세요.");
+            return;
+        }
         if (bookmark != null && (!ReferenceEquals(Db.FindMovie(movie.Key), movie) || !movie.Scenes.Contains(bookmark)))
         {
             Refresh(false);
@@ -149,9 +158,7 @@ public partial class Shell
             t.StopPreview();
         foreach (var t in Tiles.Children.OfType<BookmarkTile>())
             t.Frame.CancelPending();
-        var viewer = new Viewer(this, movie, captions, start, scenes, bookmark);
-        viewer.ShowDialog();
-        Refresh(false);
+        ShowPlayback(movie, captions, start, scenes, bookmark);
     }
     internal void More(Movie movie)
     {
@@ -186,17 +193,13 @@ public partial class Shell
         w.Body.Put(Rule().Space(4, 8, 4, 8));
         LineButton("trash", "목록에서 제외", () =>
         {
-            if (Jobs.Applies(movie))
-            {
-                Toast("이 영상의 자막 작업을 먼저 마쳐 주세요.");
-                return;
-            }
+            if (ProtectedMovie(movie)) return;
             if (!Sheet.Confirm(this, "목록에서 제외", "이 영상의 목록 정보와 재생 기록을 지울까요? 원본 영상과 자막 파일은 보존됩니다. 등록 폴더를 다시 스캔하면 빈 정보로 추가될 수 있습니다.", "제외", true))
                 return;
             Db.Remove(movie);
             Refresh(false);
         }, "danger");
-        if (w.ShowDialog() == true)
+        if (w.ShowForm() == true)
             selected?.Invoke();
     }
     void Help()
@@ -287,7 +290,7 @@ public partial class Shell
             Db.SaveSettings();
             w.Finish();
         }, true);
-        w.ShowDialog();
+        w.ShowForm();
         if (RestartRequired || PendingInstall != null)
         {
             Close();
@@ -300,7 +303,7 @@ public partial class Shell
     {
         if (!CanMaintain || MaintenanceActive)
         {
-            Sheet.Info(settings, "진행 중인 작업", "폴더 스캔, 자막 생성, 작품 정보 조회를 마치거나 중지한 후 데이터 관리를 열어 주세요.");
+            Sheet.Info(settings, "진행 중인 작업", MaintenanceHint);
             return;
         }
         MaintenanceActive = true;
@@ -313,7 +316,7 @@ public partial class Shell
             tilesLife.Cancel();
             foreach (var tile in Tiles.Children.OfType<VideoTile>()) tile.StopPreview();
             foreach (var tile in Tiles.Children.OfType<BookmarkTile>()) tile.Frame.CancelPending();
-            dialog.Window.ShowDialog();
+            dialog.Window.ShowForm();
         }
         finally
         {
@@ -324,6 +327,8 @@ public partial class Shell
         {
             // Do not save the settings sheet's old folder list on the way out.
             settings.Close();
+            ResetCaptionSelection();
+            Jobs.Clear();
             if (!RestartRequired) Navigate(Section.All);
             return;
         }

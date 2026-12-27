@@ -46,7 +46,7 @@ internal sealed partial class WorkDialog
             return;
         }
         var panel = new ActorPanel(home, Sheet, actor, owner == home && !trial, trial);
-        panel.Sheet.ShowDialog();
+        panel.Sheet.ShowForm();
         if (closed)
             return;
         if (panel.ShowAll != "" || panel.Play != null)
@@ -102,7 +102,7 @@ internal sealed partial class WorkDialog
     }
     public void Open()
     {
-        Sheet.ShowDialog();
+        Sheet.ShowForm();
         if (editing)
             Editing.Metadata(owner, home.Db, item);
     }
@@ -225,7 +225,7 @@ internal sealed partial class WorkDialog
         var image = new Image { Source = Artwork.Display(path, 2000), Stretch = Stretch.Uniform, MaxHeight = SystemParameters.WorkArea.Height - 245 };
         w.Body.Put(image);
         w.Option("닫기");
-        w.ShowDialog();
+        w.ShowForm();
     }
     void Render()
     {
@@ -338,7 +338,7 @@ internal sealed partial class WorkDialog
                 catch (Exception ex) { Sheet.Warn(ex.Message); }
             };
             if (!home.CatalogJobs.Busy)
-                wording.Put(Btn("가림말 사전", () => { if (WordEditor.Create(home, Sheet).ShowDialog() == true) Render(); }, "ghost", null, 30), 1);
+                wording.Put(Btn("가림말 사전", () => { if (WordEditor.Create(home, Sheet).ShowForm() == true) Render(); }, "ghost", null, 30), 1);
             if (item.CanRepair && !busy)
                 wording.Put(Btn("가림말 다시 번역", () => RepairText(), "active", null, 30).Space(4), 2);
         }

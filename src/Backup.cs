@@ -173,9 +173,9 @@ public partial class Shell
     }
     void RestoreBackup(Sheet parent)
     {
-        if (importing != null || Jobs.Busy || CatalogJobs.Busy)
+        if (!CanMaintain)
         {
-            Sheet.Info(parent, "진행 중인 작업", "현재 작업이 끝난 후에 복원하세요.");
+            Sheet.Info(parent, "진행 중인 작업", MaintenanceHint);
             return;
         }
         var dlg = new OpenFileDialog { Title = "모아플레이 백업 복원", Filter = "모아플레이 백업|*.zip" };
@@ -190,6 +190,8 @@ public partial class Shell
             Archive.Save(Db, rescue);
             var restored = Archive.Load(dlg.FileName, Db);
             Db.Restore(restored);
+            ResetCaptionSelection();
+            Jobs.Clear();
             parent.Close();
             suppress = true;
             Sort.SelectedIndex = Math.Clamp(Pref.Sort, 0, 6);

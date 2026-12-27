@@ -123,7 +123,7 @@ internal static class ProfileLoad
             catch (Exception e) { Paths.Log("profiles", e); s.Warn("프로필을 저장하지 못했습니다. 데이터 폴더를 확인하세요."); changed = true; status.ShowIf(false); }
             finally { job = null; close.Content = "닫기"; bar.ShowIf(false); }
         }
-        s.ShowDialog();
+        s.ShowForm();
         if (changed)
             home.Refresh(false);
     }

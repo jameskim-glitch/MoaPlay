@@ -206,7 +206,7 @@ internal sealed class DataManager
     {
         if (Working || !home.CanMaintain || Current is not { } scan || !scan.Available(mode)) return;
         var confirm = new CleanupReview(Window, scan, mode);
-        if (confirm.Window.ShowDialog() != true || !confirm.Ready || !home.CanMaintain) return;
+        if (confirm.Window.ShowForm() != true || !confirm.Ready || !home.CanMaintain) return;
         SetWorking(true, "파일을 다시 대조하고 있습니다. 정리가 끝날 때까지 기다려 주세요…");
         try
         {

@@ -16,7 +16,7 @@ internal sealed class CaptionModelDialog
     CancellationTokenSource? active;
     bool closing;
 
-    internal static void Show(Window owner) => new CaptionModelDialog(owner, new()).window.ShowDialog();
+    internal static void Show(Window owner) => new CaptionModelDialog(owner, new()).window.ShowForm();
 
     internal CaptionModelDialog(Window owner, ModelDownload downloader)
     {

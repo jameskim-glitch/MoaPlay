@@ -613,7 +613,7 @@ public sealed partial class Library : IDisposable
         using var tx = db.BeginTransaction();
         using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "DELETE FROM items; INSERT OR REPLACE INTO preferences(k,doc) VALUES('main',$doc); INSERT OR REPLACE INTO preferences(k,doc) VALUES('actors',$actors)";
+        cmd.CommandText = "DELETE FROM items; DELETE FROM preferences WHERE k GLOB 'batch:*'; INSERT OR REPLACE INTO preferences(k,doc) VALUES('main',$doc); INSERT OR REPLACE INTO preferences(k,doc) VALUES('actors',$actors)";
         cmd.Parameters.AddWithValue("$actors", JsonSerializer.Serialize(data.People));
         cmd.Parameters.AddWithValue("$doc", JsonSerializer.Serialize(data.Settings));
         cmd.ExecuteNonQuery();

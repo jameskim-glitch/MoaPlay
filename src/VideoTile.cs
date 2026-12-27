@@ -61,7 +61,7 @@ internal sealed class VideoTile : Border
         cover.Put(quality.At(HorizontalAlignment.Left, VerticalAlignment.Top).Space(8, 8));
         cover.Put(hoverTag.At(HorizontalAlignment.Left, VerticalAlignment.Bottom).Space(8, 0, 0, 8));
         hoverTag.ShowIf(false);
-        var sub = cover.Put(Badge("CC", White).At(HorizontalAlignment.Left, VerticalAlignment.Top).Space(8, 34));
+        var sub = cover.Put(Badge("CC", White).At(HorizontalAlignment.Left, VerticalAlignment.Top).Space(owner.SelectingCaptions ? 10 : 8, owner.SelectingCaptions ? 44 : 34));
         sub.ShowIf(m.Captioned && !list);
         missing.Text = m.Unavailable ? "파일 연결 필요" : "";
         missing.HorizontalAlignment = HorizontalAlignment.Center;
@@ -203,7 +203,7 @@ internal sealed class VideoTile : Border
         ((TextBlock)time.Child).Text = Movie.LengthLabel;
         time.ShowIf(Movie.Duration > 0);
         ((TextBlock)quality.Child).Text = Movie.Quality;
-        quality.ShowIf(!list && Movie.Quality != "");
+        quality.ShowIf(!shell.SelectingCaptions && !list && Movie.Quality != "");
         played.Width = cover.ActualWidth * Movie.Progress;
     }
     public void Fit(double width, bool last)

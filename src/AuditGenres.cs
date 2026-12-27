@@ -113,7 +113,7 @@ public static partial class UiAudit
             catch (Exception e) { error = e; }
             finally { if (editor.IsVisible) editor.Close(); }
         };
-        editor.ShowDialog();
+        editor.ShowForm();
         if (error != null)
             throw error;
         Check(movie.HasTag("청춘물") && other.HasTag("청춘물") && !movie.HasTag("청춘") && movie.SearchText().Contains("청춘물") &&

@@ -57,7 +57,7 @@ public static partial class UiAudit
             catch (Exception ex) { issue = ex; }
             finally { if (glossary.IsVisible) glossary.Close(); }
         };
-        glossary.ShowDialog();
+        glossary.ShowForm();
         if (issue != null)
             throw issue;
         Check(movie.SearchText().Contains("여행길") && movie.Description == "여O길과 바닷가" && movie.DisplayPlot == "여행길과 바닷가" &&

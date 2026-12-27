@@ -133,7 +133,7 @@ public partial class Viewer
             form.Finish();
         }, true).IsDefault = true;
         form.Loaded += (_, _) => { name.Focus(); name.SelectAll(); };
-        return form.ShowDialog() == true;
+        return form.ShowForm() == true;
     }
     void TimelineOptions(object sender, MouseButtonEventArgs e)
     {
@@ -313,7 +313,7 @@ public partial class Viewer
             win.Body.Put(Txt("썸네일 클릭  바로 재생     B  빠른 저장     Ctrl+← / →  이전·다음 북마크     R  구간 반복", 12.5, Dim, false, true).Space(2, 11));
             win.Option("닫기");
             Render();
-            win.ShowDialog();
+            win.ShowForm();
             return chosen;
         });
     }

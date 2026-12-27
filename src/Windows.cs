@@ -4,6 +4,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Interop;
+using System.Windows.Threading;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using static MoaPlay.Ui;
 
@@ -18,6 +20,64 @@ public class FrameWindow : Window
     protected readonly Grid HeaderContent = new();
     protected readonly StackPanel SystemButtons = Row();
     protected bool IsTheater;
+    WindowState previousState;
+    FrameWindow? prompt;
+    internal bool HasPrompt => prompt != null;
+    bool accepted;
+
+    internal void BringBack()
+    {
+        if (WindowState == WindowState.Minimized)
+            WindowState = previousState;
+        if (prompt != null)
+            prompt.BringBack();
+        else if (IsVisible && ShowActivated)
+            Activate();
+    }
+
+    // WPF ShowDialog disables every top-level window on the dispatcher. A
+    // decision here concerns only its immediate owner. Leave the other windows
+    // and the owner's native minimize, restore and move controls available.
+    internal bool ShowForm()
+    {
+        if (Owner is not FrameWindow parent)
+            throw new InvalidOperationException("대상 창이 필요합니다.");
+        if (parent.prompt != null) { parent.BringBack(); return false; }
+        var loop = new DispatcherFrame();
+        bool wasEnabled = parent.Stage.IsEnabled, header = parent.HeaderContent.IsEnabled;
+        void Release(object? sender, EventArgs args)
+        {
+            Closed -= Release;
+            if (parent.prompt == this)
+            {
+                parent.prompt = null;
+                parent.Stage.IsEnabled = wasEnabled;
+                parent.HeaderContent.IsEnabled = header;
+            }
+            loop.Continue = false;
+        }
+        parent.prompt = this;
+        parent.Stage.IsEnabled = parent.HeaderContent.IsEnabled = false;
+        Closed += Release;
+        try
+        {
+            Show();
+            if (IsVisible) Dispatcher.PushFrame(loop);
+            return accepted;
+        }
+        finally { Release(null, EventArgs.Empty); }
+    }
+    protected void AcceptForm() { accepted = true; Close(); }
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (prompt != null && !Dispatcher.HasShutdownStarted)
+        {
+            e.Cancel = true;
+            prompt.BringBack();
+            return;
+        }
+        base.OnClosing(e);
+    }
     protected FrameWindow(string title, bool dialog = false)
     {
         Title = title;
@@ -58,7 +118,13 @@ public class FrameWindow : Window
         {
             SystemButton("minus", "최소화", () => WindowState = WindowState.Minimized);
             var maximize = SystemButton("max", "최대화 / 복원", ToggleMaximize);
-            StateChanged += (_, _) => { maximize.Content = Ui.Icon(WindowState == WindowState.Maximized ? "restore" : "max", 16); SetMargin(); };
+            StateChanged += (_, _) =>
+            {
+                if (WindowState != WindowState.Minimized) previousState = WindowState;
+                maximize.Content = Ui.Icon(WindowState == WindowState.Maximized ? "restore" : "max", 16);
+                SetMargin();
+            };
+            Loaded += (_, _) => { if (WindowState != WindowState.Minimized) previousState = WindowState; };
         }
         var close = SystemButton("close", "닫기", Close);
         close.MouseEnter += (_, _) => close.Background = Paint("#972E42");
@@ -71,7 +137,7 @@ public class FrameWindow : Window
         if (dialog)
         {
             HeaderContent.Put(Head(title, 18).Space(23, 0, 0, 0));
-            PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !e.Handled) { Close(); e.Handled = true; } };
+            PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !e.Handled && !HasPrompt) { Close(); e.Handled = true; } };
             ShowInTaskbar = false;
         }
     }
@@ -120,7 +186,7 @@ public sealed class Sheet : FrameWindow
         Warning.Text = text;
         Warning.ShowIf(text != "");
     }
-    public void Finish() => DialogResult = true;
+    public void Finish() => AcceptForm();
     public static bool Confirm(Window owner, string title, string text, string accept = "확인", bool danger = false)
     {
         var w = new Sheet(owner, title, 468);
@@ -128,7 +194,7 @@ public sealed class Sheet : FrameWindow
         p.LineHeight = 23;
         w.Option("취소");
         w.Option(accept, w.Finish, true, danger ? "danger" : null);
-        return w.ShowDialog() == true;
+        return w.ShowForm() == true;
     }
     public static void Info(Window owner, string title, string text)
     {
@@ -136,7 +202,7 @@ public sealed class Sheet : FrameWindow
         var t = w.Body.Put(Txt(text, 15, Soft, false, true));
         t.LineHeight = 23;
         w.Option("확인", null, true).IsDefault = true;
-        w.ShowDialog();
+        w.ShowForm();
     }
 }
 public class Stars : StackPanel
@@ -163,6 +229,12 @@ public class Stars : StackPanel
         }
         MouseLeave += (_, _) => Draw(Value);
         Draw(value);
+    }
+    internal void Sync(int n)
+    {
+        if (Value == n) return;
+        Value = n;
+        Draw(n);
     }
     void Set(int n)
     {
@@ -286,7 +358,7 @@ public static class Editing
             movie.Favorite = copy.Favorite;
             w.Finish();
         }, true);
-        return w.ShowDialog() == true;
+        return w.ShowForm() == true;
     }
 }
 

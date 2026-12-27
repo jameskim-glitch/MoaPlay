@@ -186,7 +186,7 @@ internal sealed partial class FilmWindow : FrameWindow
         s.Body.Put(Txt("다음 번호로 확인한 출연작을 합쳐서 보여줍니다. 같은 상품 번호는 한 번만 셉니다.", 14, Soft, false, true));
         s.Body.Put(Txt(lines, 14, White, true, true).Space(0, 13)).LineHeight = 26;
         s.Option("닫기");
-        s.ShowDialog();
+        s.ShowForm();
     }
     void Keys(object sender, KeyEventArgs e)
     {

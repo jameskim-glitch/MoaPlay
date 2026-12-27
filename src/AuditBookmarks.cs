@@ -90,10 +90,10 @@ public static partial class UiAudit
         int views = tile.Entry.Movie.Plays;
         Check(Hits(tile.Frame, tile.Open) && Children<TextBlock>(tile.Open).Where(t => t.Text == mark.Name || t.Text == tile.Entry.Movie.DisplayTitle)
             .Count(t => Hits(t, tile.Open)) == 2, "frame, mark name and movie title share the direct playback button");
-        async Task InspectModal()
+        async Task InspectPlayback()
         {
             await Dispatcher.Yield(DispatcherPriority.Normal);
-            var viewer = shell.OwnedWindows.OfType<Viewer>().Single();
+            var viewer = shell.PlayerWindow ?? throw new InvalidOperationException("missing independent player");
             viewer.TestQuiet = true;
             try
             {
@@ -130,7 +130,7 @@ public static partial class UiAudit
             }
             finally { viewer.Close(); }
         }
-        var task = InspectModal();
+        var task = InspectPlayback();
         Press(tile.Open);
         await task;
         Check(shell.Scope == Section.Bookmarks && tile.Entry.Movie.Plays == views, "return to gallery without an extra play count");
@@ -225,7 +225,7 @@ public static partial class UiAudit
         Check(Tiles()[0].Entry.Mark.Name == "장면 24" && Tiles()[6].Entry.Mark.Name == "장면 30",
             "no duplicate or skipped marks when a movie spans pages");
         Press(last.Open);
-        Check(shell.OwnedWindows.Count == 0, "detached cards cannot open outdated positions");
+        Check(shell.OwnedWindows.Count == 0 && shell.PlayerWindow == null, "detached cards cannot open outdated positions");
         Press(FindSceneButton(shell, "이전 페이지"));
         await Until(() => Tiles().Length == 24 && Tiles()[0].Entry.Mark.Name == "장면 00", "previous page returns to the first saved scene");
         for (int i = 0; i < 5; i++)

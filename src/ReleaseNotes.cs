@@ -10,10 +10,10 @@ internal static class ReleaseNotes
 {
     // Kept with the executable so the installed version can be read offline.
     internal const string Current = """
-        - 설치 전에 새 버전의 변경 내역을 앱에서 바로 볼 수 있습니다.
-        - 자동 자막을 문장과 말이 끊기는 지점에 맞춰 나눕니다. 작은 목소리와 짧은 대답도 더 읽기 쉽게 다듬었습니다.
-        - 한국어 번역에서 이어지는 두 자막을 함께 읽습니다. 번역이 불분명한 줄은 다시 시도하고 원문을 보존합니다.
-        - 정밀 인식과 선택 모델인 Whisper large-v3, Hy-MT3를 추가했습니다.
+        - 카드나 목록에서 여러 영상을 선택해 자동 자막과 한국어 번역을 한 번에 실행할 수 있습니다.
+        - 기존 SRT·VTT 자막만 번역할 수 있습니다. 원본 영상과 기존 자막은 그대로 유지됩니다.
+        - 자막 작업 목록에서 진행률을 보고 일시정지하거나 실패한 작업을 다시 시도하세요. 다음 실행 때 남은 작업을 이어갈 수 있습니다.
+        - 재생 창과 라이브러리를 따로 최소화하고 전환할 수 있습니다. 영상을 보면서 목록 검색과 자막 작업을 계속하세요.
         """;
     internal sealed record Line(string Text, bool Header = false, bool Bullet = false);
     static readonly Regex Hidden = new(@"<!--[\s\S]*?-->|<[^<>\n]+>|[\p{Cc}\p{Cf}-[\n]]", RegexOptions.NonBacktracking);
@@ -98,6 +98,6 @@ internal static class ReleaseNotes
         sheet.Body.Put(Txt(release == null ? "현재 설치된 버전" : "새 버전 안내", 13, Soft));
         sheet.Body.Put(List(Read(release?.Notes ?? Current)));
         sheet.Option("닫기");
-        sheet.ShowDialog();
+        sheet.ShowForm();
     }
 }

@@ -79,7 +79,7 @@ public partial class Shell
             return;
         }
         var panel = BuildStorePanel(initialRange);
-        panel.ShowDialog();
+        panel.ShowForm();
         UpdateStoreButton();
         Refresh(false);
     }
@@ -233,7 +233,7 @@ public partial class Shell
                 Choices();
             }
         }
-        words.Click += (_, _) => { if (WordEditor.Create(this, sheet).ShowDialog() == true) Choices(); };
+        words.Click += (_, _) => { if (WordEditor.Create(this, sheet).ShowForm() == true) Choices(); };
         scope.SelectionChanged += (_, _) => Choices();
         kind.SelectionChanged += (_, _) => Choices();
         extra.Click += (_, _) => Choices();

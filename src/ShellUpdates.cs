@@ -93,7 +93,7 @@ public partial class Shell
         if (closing || RestartRequired || PendingInstall != null || MaintenanceActive) return;
         StopUpdates();
         var dialog = new UpdateDialog(this, (Window?)settings ?? this, feed ?? Updates, testFolder ?? UpdateInstaller.Location);
-        try { dialog.Window.ShowDialog(); }
+        try { dialog.Window.ShowForm(); }
         finally
         {
             PendingInstall = dialog.Installer;

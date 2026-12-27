@@ -15,7 +15,7 @@ public partial class Viewer : FrameWindow
     Library Db => shell.Db;
     CaptionTasks Jobs => shell.Jobs;
     Preferences Pref => Db.Settings;
-    internal readonly Movie Movie;
+    internal Movie Movie { get; private set; }
     internal Player? engine;
     readonly VideoHost video = new() { Focusable = false, IsHitTestVisible = false };
     readonly Grid canvas = GridOf("*", "* a");
@@ -53,7 +53,6 @@ public partial class Viewer : FrameWindow
     {
         shell = home;
         Movie = movie;
-        Owner = home;
         captionAtOpen = captions;
         showScenesOnOpen = scenes;
         initialBookmark = bookmark;
@@ -62,17 +61,34 @@ public partial class Viewer : FrameWindow
         MinHeight = 610;
         Width = Math.Max(1010, Math.Min(SystemParameters.WorkArea.Width - 16, home.ActualWidth));
         Height = Math.Max(640, Math.Min(SystemParameters.WorkArea.Height - 14, home.ActualHeight));
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        if (home.WindowState == WindowState.Normal && double.IsFinite(home.Left) && double.IsFinite(home.Top) && home.ActualWidth > 0)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = home.Left + (home.ActualWidth - Width) / 2;
+            Top = home.Top + (home.ActualHeight - Height) / 2;
+        }
+#if AUDIT
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MOAPLAY_TEST_ROOT")))
+        {
+            ShowActivated = ShowInTaskbar = false;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = -8400;
+            Top = -8000;
+            TestQuiet = true;
+        }
+#endif
         if (home.WindowState == WindowState.Maximized)
             WindowState = WindowState.Maximized;
         Caption.Height = 53;
         Caption.Background = Paint("#131720");
         var top = HeaderContent.Put(GridOf("a a * a a a a"));
-        var back = top.Put(ActionBtn("back", "라이브러리", Close, "ghost", 36).Space(8));
+        var back = top.Put(ActionBtn("back", "라이브러리", () => shell.BringBack(), "ghost", 36).Space(8));
+        back.Hint("재생을 계속하며 라이브러리로 전환");
         back.FontSize = 13;
         top.Put(Box(null, Line, 0).Space(3, 16, 18, 16), 1).Width = 1;
         title = top.Put(Txt(movie.DisplayTitle, 15, White, true).Hint(movie.DisplayTitle).Space(0, 0, 12), 2);
-        heart = top.Put(IconBtn("heart", "즐겨찾기", () => { shell.ToggleFavorite(movie); UpdateInfo(); }), 3);
+        heart = top.Put(IconBtn("heart", "즐겨찾기", () => { shell.ToggleFavorite(Movie); UpdateInfo(); }), 3);
         top.Put(ActionBtn("info", "작품 정보", OpenWork, "ghost", 34).Space(0, 0, 2), 4);
         top.Put(IconBtn("edit", "영상 정보 편집", EditInfo).Space(3), 5);
         top.Put(IconBtn("help", "재생 단축키   F1", PlaybackHelp).Space(3, 0, 13), 6);
@@ -159,6 +175,14 @@ public partial class Viewer : FrameWindow
         clock.Tick += (_, _) => Tick();
         PreviewKeyDown += Keys;
         PreviewMouseMove += (_, _) => ShowControls();
+        Deactivated += (_, _) =>
+        {
+            clickTimer.Stop();
+            CancelDrag();
+            HideSeekPreview();
+            Mouse.OverrideCursor = null;
+        };
+        Activated += (_, _) => { if (!closed) { ShowControls(); UpdateInfo(); } };
         Closing += (_, e) =>
         {
             if (!finishing && !GuardEditor())
@@ -250,8 +274,10 @@ public partial class Viewer : FrameWindow
         heart.Content = Ui.Icon("heart", 19, Movie.Favorite ? "#FF89A1" : Soft, Movie.Favorite);
         technical.Text = Movie.Details;
         playCount.Text = $"재생 {Movie.Plays:N0}회";
-        ratingHolder.Children.Clear();
-        ratingHolder.Put(new Stars(Movie.Rating, n => shell.SetRating(Movie, n), 22));
+        if (ratingHolder.Children.OfType<Stars>().FirstOrDefault() is { } stars)
+            stars.Sync(Movie.Rating);
+        else
+            ratingHolder.Put(new Stars(Movie.Rating, n => shell.SetRating(Movie, n), 22));
         UpdateCc();
     }
     void TogglePlay()
@@ -350,7 +376,7 @@ public partial class Viewer : FrameWindow
                 return;
             if (wasEnd && !end)
                 view.Reset();
-            if (view.Tick(time, Movie.Duration, paused, moving, end))
+            if (!historySuppressed && view.Tick(time, Movie.Duration, paused, moving, end))
             {
                 Movie.Plays++;
                 Movie.HiddenFromWatching = false;
@@ -359,7 +385,7 @@ public partial class Viewer : FrameWindow
                 playCount.Text = $"재생 {Movie.Plays:N0}회";
                 Db.Save(Movie);
             }
-            if (!wasEnd && end && view.Advanced)
+            if (!historySuppressed && !wasEnd && end && view.Advanced)
             {
                 Movie.Resume = 0;
                 Movie.HiddenFromWatching = false;
@@ -420,7 +446,7 @@ public partial class Viewer : FrameWindow
     }
     void SavePosition(bool force)
     {
-        if (engine?.Loaded != true || !initialized || seeking)
+        if (engine?.Loaded != true || !initialized || seeking || historySuppressed)
             return;
         if (!force && ((DateTime.UtcNow - lastWrite).TotalSeconds < 3 || pendingSeek.HasValue || engine.Get("seeking") == "yes"))
             return;
@@ -565,6 +591,7 @@ public partial class Viewer : FrameWindow
     }
     void Keys(object sender, KeyEventArgs e)
     {
+        if (HasPrompt) return;
         // A held Escape must not close the player after cancelling a drag.
         if (e.Key == Key.Escape && e.IsRepeat)
         {

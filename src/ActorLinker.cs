@@ -154,7 +154,7 @@ internal sealed class ActorLinker
     void OpenCompare(Performer p, string common)
     {
         var comp = Compare(home, Sheet, Current, p, common);
-        if (comp.ShowDialog() == true)
+        if (comp.ShowForm() == true)
             Update(Current.Key, "활동명을 묶었습니다.");
     }
 
@@ -265,7 +265,7 @@ internal sealed class ActorLinker
                 void CompareRow()
                 {
                     var compare = Compare(shell, s, pair.Left, pair.Right, pair.Shared);
-                    if (compare.ShowDialog() == true)
+                    if (compare.ShowForm() == true)
                         changed = true;
                     Refresh();
                 }
@@ -295,7 +295,7 @@ internal sealed class ActorLinker
         }
         Refresh();
         s.Option("닫기", null, true);
-        s.ShowDialog();
+        s.ShowForm();
         if (changed)
             shell.Refresh(false);
     }

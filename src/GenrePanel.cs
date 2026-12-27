@@ -94,7 +94,7 @@ internal sealed partial class WorkDialog
         if (item.Online == null)
             return;
         var form = TermEditor(item.Online);
-        if (form.ShowDialog() == true)
+        if (form.ShowForm() == true)
             Render();
     }
     internal Sheet TermEditor(WorkInfo work)

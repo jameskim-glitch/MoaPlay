@@ -25,7 +25,7 @@ public partial class Shell : FrameWindow
     readonly TextBlock heading = Head("전체 영상", 27), subtitle = Txt("", 14, Dim);
     readonly TextBlock notice = Txt("", 13, Soft), jobInfo = Txt("", 13, Green, true);
     readonly StackPanel leftStatus = Row();
-    readonly Grid content = GridOf(), toolbar = GridOf("* a a a a"), chips = GridOf("* a");
+    readonly Grid content = GridOf(), toolbar = GridOf("* a a a a a"), chips = GridOf("* a");
     readonly WrapPanel chipList = new();
     internal readonly WrapPanel Tiles = new();
     internal readonly ScrollViewer Scroller;
@@ -45,7 +45,9 @@ public partial class Shell : FrameWindow
     bool suppress, ready, closing;
     internal bool RestartRequired { get; private set; }
     internal bool MaintenanceActive { get; private set; }
-    internal bool CanMaintain => !closing && !RestartRequired && PendingInstall == null && importing == null && !Jobs.Busy && !CatalogJobs.Busy;
+    internal bool CanMaintain => !closing && !RestartRequired && PendingInstall == null && importing == null && !Jobs.Busy && !CatalogJobs.Busy && PlayerWindow == null;
+    internal string MaintenanceHint => PlayerWindow != null ? "재생 창을 닫고 다시 시도해 주세요." :
+        "폴더 스캔, 자막 작업과 작품 정보 조회를 마치거나 중지한 후 다시 시도해 주세요.";
     int page;
     internal List<Movie> VisibleItems = [];
     internal List<BookmarkEntry> VisibleBookmarks = [];
@@ -71,6 +73,7 @@ public partial class Shell : FrameWindow
         HeaderContent.Put(brand);
         var topHint = HeaderContent.Put(Txt("내 PC 영상 라이브러리", 13, Dim).Space(218));
         topHint.IsHitTestVisible = false;
+        BuildWindowLinks();
         var sep = HeaderContent.Put(Box(null, Line, 0).Space(196, 13, 0, 13).At(HorizontalAlignment.Left, VerticalAlignment.Stretch));
         sep.Width = 1;
         Stage.Put(Home);
@@ -137,7 +140,9 @@ public partial class Shell : FrameWindow
         titleRow.Put(PeopleTools().Space(0, 0, 8), 1);
         titleRow.Put(ActionBtn("library", "파일 추가", ChooseFiles).Space(0, 0, 8), 2);
         titleRow.Put(ActionBtn("plus", "폴더 추가", ChooseFolder, "primary"), 3);
-        main.Put(toolbar, 0, 1);
+        var searchTools = main.Put(GridOf("*", "a a"), 0, 1);
+        searchTools.Put(toolbar);
+        BuildCaptionSelection(searchTools);
         var q = toolbar.Put(QueryBox.Placeholder("제목, 배우, 태그, 품번, 북마크 검색", true));
         clear = q.Put(IconBtn("x", "검색어 지우기", () => QueryBox.Clear(), 30).At(HorizontalAlignment.Right).Space(0, 0, 6));
         clear.ShowIf(false);
@@ -193,20 +198,30 @@ public partial class Shell : FrameWindow
         Loaded += (_, _) => { ready = true; Refresh(); };
         Closing += (_, e) =>
         {
+            if (queueWindow is { HasPrompt: true })
+            {
+                queueWindow.BringBack();
+                e.Cancel = true;
+                return;
+            }
             if (MaintenanceActive)
             {
                 e.Cancel = true;
                 return;
             }
-            if ((Jobs.Busy || CatalogJobs.Busy || importing != null) && !Sheet.Confirm(this, "진행 중인 작업 중지", "현재 작업을 중지하고 모아플레이를 종료할까요? 이미 저장한 자막과 작품 정보는 유지됩니다.", "중지 후 종료"))
+            if ((Jobs.Busy || CatalogJobs.Busy || importing != null) && !Sheet.Confirm(this, "진행 중인 작업 중지",
+                Jobs.InBatch ? $"진행 중인 작업을 중지하고 종료할까요? 남은 자막 작업 {Jobs.Remaining:N0}개는 다음 실행 때 작업 목록에서 이어갈 수 있습니다. 현재 인식 또는 번역 중인 단계는 처음부터 다시 처리합니다."
+                    : "현재 작업을 중지하고 모아플레이를 종료할까요? 이미 저장한 자막과 작품 정보는 유지됩니다.", "중지 후 종료"))
             {
                 e.Cancel = true;
                 return;
             }
+            if (!ClosePlayback()) { e.Cancel = true; return; }
             closing = true;
             StopUpdates();
             importing?.Cancel();
-            Jobs.Cancel();
+            Jobs.Shutdown();
+            queueWindow?.Close();
             CatalogJobs.Cancel();
             storeRefresh.Stop();
             tilesLife.Cancel();
@@ -216,12 +231,24 @@ public partial class Shell : FrameWindow
             noticeDelay.Stop();
         };
         SetupStore();
+        Jobs.PreserveEditor = m => PlayerWindow is { } v && v.Movie == m && v.HasCaptionDraft;
         Jobs.Changed += UpdateJob;
+        Jobs.BatchFinished += message =>
+        {
+            if (closing) return;
+            Toast(message);
+            Refresh(false);
+        };
         Jobs.Finished += (m, message) =>
         {
             if (closing)
                 return;
             UpdateJob();
+            if (Jobs.InBatch)
+            {
+                pages[Section.Captioned].Count.Text = Db.Items.Count(x => x.Captioned).ToString("N0");
+                return;
+            }
             Toast(message);
             if (IsEnabled)
                 Refresh(false);
@@ -299,6 +326,8 @@ public partial class Shell : FrameWindow
     }
     void Shortcuts(object sender, KeyEventArgs e)
     {
+        if (HasPrompt) return;
+        if (CaptionShortcut(e.Key, Keyboard.Modifiers)) { e.Handled = true; return; }
         if (Keyboard.Modifiers == ModifierKeys.Control)
         {
             if (e.Key == Key.F)
@@ -436,6 +465,7 @@ public partial class Shell : FrameWindow
     {
         if (closing)
             return;
+        UpdateQueueLink();
         bool active = importing != null || Jobs.Busy || CatalogJobs.Busy;
         notice.ShowIf(!active);
         jobInfo.ShowIf(active);
@@ -444,12 +474,14 @@ public partial class Shell : FrameWindow
             jobInfo.Text = Jobs.Label;
         else if (CatalogJobs.Busy && importing == null)
             jobInfo.Text = CatalogJobs.Status;
-        stop.ToolTip = importing != null ? "스캔 중지" : Jobs.Busy ? "자막 작업 중지" : "작품 조회 중지";
+        stop.ToolTip = importing != null ? "스캔 중지" : Jobs.InBatch ? "일괄 자막 작업 중지" : Jobs.Busy ? "자막 작업 중지" : "작품 조회 중지";
     }
     void CancelTask()
     {
         if (importing != null)
             importing.Cancel();
+        else if (Jobs.InBatch)
+            StopBatch(this);
         else if (Jobs.Busy)
             Jobs.Cancel();
         else

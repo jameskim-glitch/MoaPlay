@@ -18,7 +18,7 @@ internal sealed partial class ActorPanel
         if (closed || Person.FilmIds.Length == 0)
             return;
         var window = new FilmWindow(home, Sheet, Person, source, canGo);
-        window.ShowDialog();
+        window.ShowForm();
         if (closed)
             return;
         if (canGo && window.Chosen != null)
@@ -120,7 +120,7 @@ internal sealed partial class ActorPanel
         query.Click += (_, _) => _ = Verify();
         box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; _ = Verify(); } };
         s.Closed += (_, _) => { done = true; request?.Cancel(); };
-        if (s.ShowDialog() != true)
+        if (s.ShowForm() != true)
             return false;
         Sync(current.Key);
         return !closed && Person.FilmIds.Length > 0;

@@ -19,6 +19,7 @@ public partial class Shell
             page = 0;
         VisibleBookmarks = [];
         bulk.ShowIf(browse == "" && Db.Items.Count > 0);
+        UpdateCaptionSelection();
         historyManage.ShowIf(browse == "" && Scope == Section.Watching && Db.Items.Count > 0);
         historyCount.Text = Db.Items.Count(m => m.HasHistory).ToString("N0");
         actorTools.ShowIf(browse == "배우" && Db.Items.Count > 0);
@@ -98,7 +99,7 @@ public partial class Shell
                     Toast("진행 중인 작품 조회나 번역을 마친 후에 사전을 열어 주세요.");
                     return;
                 }
-                if (WordEditor.Create(this, this).ShowDialog() == true)
+                if (WordEditor.Create(this, this).ShowForm() == true)
                     Refresh(false);
             }, "ghost", null, 29);
             var again = Btn("가림말 다시 번역", () => StoreSettings(5), "ghost", null, 29);
@@ -124,6 +125,7 @@ public partial class Shell
         {
             TearDownPage();
             VisibleItems = [];
+            UpdateCaptionSelection();
             subtitle.Text = "";
             paginator.ShowIf(false);
             MessagePanel("재생수를 확인하세요", "0 이상의 숫자를 입력하세요. 최댓값은 최솟값과 같거나 커야 합니다.", true);
@@ -142,6 +144,7 @@ public partial class Shell
     }
     void TearDownPage()
     {
+        selectionBadges.Clear();
         // Stop child processes outside the input event while dropping stale page data.
         foreach (var tile in Tiles.Children.OfType<BookmarkTile>())
             tile.Frame.CancelPending();
@@ -161,12 +164,14 @@ public partial class Shell
             return;
         double y = top ? 0 : Scroller.VerticalOffset;
         TearDownPage();
+        UpdateCaptionSelection();
         paginator.ShowIf(PageCount > 1);
         paging.Text = $"{page + 1}  /  {PageCount}";
         previous.IsEnabled = page > 0;
         next.IsEnabled = page + 1 < PageCount;
         int first = page * PageSize, last = Math.Min(ResultCount, first + PageSize);
-        string hint = Scope == Section.Bookmarks ? "장면 클릭  바로 재생     ·     Ctrl+F  검색" : "Ctrl+F  검색     ·     F5  다시 스캔";
+        string hint = selectingCaptions ? "Shift+클릭  범위 선택     ·     Ctrl+A  결과 전체     ·     Esc  닫기" :
+            Scope == Section.Bookmarks ? "장면 클릭  바로 재생     ·     Ctrl+F  검색" : "Ctrl+F  검색     ·     F5  다시 스캔";
         notice.Text = ResultCount > 0 ? $"{first + 1:N0}–{last:N0}  /  {ResultCount:N0}개     ·     {hint}" : "";
         UpdateJob();
         if (ResultCount == 0)
@@ -198,11 +203,12 @@ public partial class Shell
         if (Scope == Section.Bookmarks)
         {
             foreach (var entry in VisibleBookmarks.Skip(first).Take(PageSize))
-                Tiles.Put(new BookmarkTile(this, entry, Pref.List, token));
+                CaptionTile(Tiles.Put(new BookmarkTile(this, entry, Pref.List, token)), entry.Movie);
         }
         else
             foreach (var m in VisibleItems.Skip(first).Take(PageSize))
-                Tiles.Put(new VideoTile(this, m, Pref.List, token));
+                CaptionTile(Tiles.Put(new VideoTile(this, m, Pref.List, token)), m);
+        if (selectingCaptions) UpdateCaptionSelection();
         FitTiles();
         Scroller.ScrollToVerticalOffset(y);
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => { if (!token.IsCancellationRequested) { FitTiles(); LoadVisible(); } }));

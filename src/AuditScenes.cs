@@ -130,11 +130,12 @@ public static partial class UiAudit
         SendSeekKey(w, Key.Back);
         await At(2, "second Backspace toggles to the second position");
         Check(p.Paused && m.Plays == 0, "reverting accidental seeks is neutral");
-        WithDialog(w, "재생 단축키", () => SendSeekKey(w, Key.F1), sheet =>
-        {
-            Check(Children<TextBlock>(sheet.Body).Any(t => t.Text == "Backspace"), "keyboard guide is reachable from F1");
-            Snap(sheet, "56-keys");
-        });
+        SendSeekKey(w, Key.F1);
+        var sheet = w.OwnedWindows.OfType<Sheet>().Single(s => s.Title == "재생 단축키");
+        await Task.Delay(100);
+        Check(Children<TextBlock>(sheet.Body).Any(t => t.Text == "Backspace"), "keyboard guide is reachable from F1");
+        Snap(sheet, "56-keys");
+        sheet.Close();
         SendSeekKey(w, Key.B);
         Check(m.Scenes.Length == 1 && Math.Abs(m.Scenes[0].Start - 2) < .12 && m.Plays == 0, "B saves one point without starting playback");
         SendSeekKey(w, Key.B);
@@ -234,6 +235,7 @@ public static partial class UiAudit
         }
         await VerifyNativeLoop(w, 2, 3.2);
         SendSeekKey(w, Key.R);
+        Log($"loop release: modifiers={Keyboard.Modifiers} A={w.loopStart} B={w.loopEnd} visible={w.loopPanel.IsVisible} engine={p.Get("ab-loop-b")}");
         Check(!w.Looping && w.loopStart == null && !w.loopPanel.IsVisible && p.Get("ab-loop-b") == "no", "third R releases repeat in the engine");
         w.PlayLoop(2.5, 4);
         await At(2.5, "restore range");

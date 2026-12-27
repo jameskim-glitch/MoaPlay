@@ -24,6 +24,7 @@ public partial class Viewer
     readonly List<SubtitleTrack> available = [];
     List<Cue> sourceLines = [];
     bool changing, dirty, fieldChanged;
+    internal bool HasCaptionDraft => dirty;
     int editing = -1;
     string loadedPath = "";
     bool editorLoaded, loadedHidden, newTrack;
@@ -50,7 +51,7 @@ public partial class Viewer
         var messages = root.Put(GridOf("* a", "a a"), 0, 2);
         panelMessage.MaxHeight = 53;
         messages.Put(panelMessage);
-        cancelTask.Click += (_, _) => Jobs.Cancel();
+        cancelTask.Click += (_, _) => Jobs.SkipCurrent();
         messages.Put(cancelTask, 1);
         messages.Put(jobbar.Space(0, 4, 0, 4), 0, 1, 2);
         var choice = root.Put(GridOf("* a").Space(0, 6, 0, 3), 0, 3);
@@ -356,7 +357,7 @@ public partial class Viewer
         w.Option("취소");
         w.Option("저장 안 함", () => { dirty = false; w.Finish(); });
         w.Option("저장", () => { if (SaveLocal()) w.Finish(); else w.Warn("시간과 대사를 확인해 주세요."); }, true);
-        return w.ShowDialog() == true;
+        return w.ShowForm() == true;
     }
     internal void SaveEditor() => SaveLocal();
     bool SaveLocal()
@@ -475,18 +476,27 @@ public partial class Viewer
             LoadSelected();
         var options = new CaptionOptions(this, Pref, cues.Count > 0,
             audioIds.Count > 0 ? audioChoices.Items.Cast<string>().ToArray() : [], audioChoices.SelectedIndex);
-        if (options.Window.ShowDialog() != true) return;
+        if (options.Window.ShowForm() != true) return;
+        if (Jobs.Busy)
+        {
+            ShowMessage("다른 자막 작업이 시작되었습니다. 작업 목록을 확인하세요.");
+            return;
+        }
         Db.SaveSettings();
         _ = Jobs.Start(Movie, options.Job(Movie.FilePath, engine?.Time ?? 0, cues), options.Translate);
     }
     void OnProgress()
     {
         convert.IsEnabled = !Jobs.Busy;
-        cancelTask.ShowIf(Jobs.Applies(Movie));
-        jobbar.ShowIf(Jobs.Applies(Movie));
+        bool current = Jobs.CurrentKey == Movie.Key;
+        cancelTask.ShowIf(current);
+        cancelTask.ToolTip = Jobs.InBatch ? "이 영상만 중지하고 다음 영상으로" : "자막 작업 취소";
+        jobbar.ShowIf(current);
         jobbar.Value = Jobs.Percent;
         if (Jobs.Busy)
-            ShowMessage(Jobs.Applies(Movie) ? Jobs.Label : "다른 영상의 자막을 처리하고 있습니다.");
+            ShowMessage(current ? Jobs.Label : Jobs.Applies(Movie) ? "이 영상은 자막 작업 목록에서 대기 중입니다." : "다른 영상의 자막을 처리하고 있습니다.");
+        else if (panelMessage.Text is "이 영상은 자막 작업 목록에서 대기 중입니다." or "다른 영상의 자막을 처리하고 있습니다.")
+            ShowMessage("");
     }
     void OnCompleted(Movie finished, string message)
     {

@@ -103,7 +103,7 @@ internal sealed partial class FilmWindow
     void ShowFilm(FilmRow item, bool chooseOnly = false)
     {
         var dialog = Detail(item, chooseOnly);
-        dialog.ShowDialog();
+        dialog.ShowForm();
         if (Chosen != null && !closed)
             Close();
         else if (!closed && local.ContainsKey(item.Key))

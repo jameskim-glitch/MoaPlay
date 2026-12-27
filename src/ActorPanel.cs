@@ -126,7 +126,7 @@ internal sealed partial class ActorPanel
         if (preview || loading != null)
             return;
         var manager = new ActorLinker(home, Sheet, Person);
-        manager.Sheet.ShowDialog();
+        manager.Sheet.ShowForm();
         if (manager.Changed || !ReferenceEquals(db.ActorsIndex.Find(Person.Key), Person))
         {
             Sync(manager.Current.Key);
@@ -142,7 +142,7 @@ internal sealed partial class ActorPanel
         if (closed)
             return;
         var form = Editor();
-        if (form.ShowDialog() == true)
+        if (form.ShowForm() == true)
         {
             Sync(Person.Key);
             Status("프로필을 저장했습니다.");
@@ -154,7 +154,7 @@ internal sealed partial class ActorPanel
         var photo = new Image { Source = Artwork.Display(file, 1080), MaxHeight = Math.Max(180, SystemParameters.WorkArea.Height - 270), Stretch = Stretch.Uniform };
         s.Body.Put(photo);
         s.Option("닫기");
-        s.ShowDialog();
+        s.ShowForm();
     }
     internal static Border Photo(Window owner, string path, double height, bool visible = true)
     {
@@ -207,7 +207,7 @@ internal sealed partial class ActorPanel
             }
         }
         s.Option("닫기");
-        s.ShowDialog();
+        s.ShowForm();
     }
     void Render()
     {

@@ -195,7 +195,7 @@ internal sealed class UpdateDialog
         if (running != null || plan == null) return;
         if (!shell.CanMaintain)
         {
-            Window.Warn("폴더 스캔, 자막 생성, 작품 정보 조회가 끝난 뒤 진행해 주세요.");
+            Window.Warn(shell.MaintenanceHint);
             return;
         }
         if (!Sheet.Confirm(Window, "업데이트 및 다시 시작",

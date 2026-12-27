@@ -153,7 +153,7 @@ public static partial class UiAudit
         var prefs = new Preferences { Lang = "ja", Recognition = RecognitionMode.Detailed };
         var options = new CaptionOptions(shell, prefs, true, ["영어", "일본어"], 1);
         var view = options.Window;
-        Schedule(() => view.ShowDialog());
+        Schedule(() => view.ShowForm());
         await Until(() => view.IsVisible && options.Recognition.IsVisible, "open caption choices");
         Check(options.Audio.SelectedIndex == 1 && options.Audio.IsVisible, "selected audio carried through");
         options.Korean.IsChecked = true;

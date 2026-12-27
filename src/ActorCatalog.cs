@@ -96,7 +96,7 @@ public partial class Shell
         foreach (var video in Tiles.Children.OfType<VideoTile>())
             video.StopPreview();
         var profile = new ActorPanel(this, this, actor, true);
-        profile.Sheet.ShowDialog();
+        profile.Sheet.ShowForm();
         if (profile.ShowAll != "")
             ChooseActor(profile.ShowAll);
         else

@@ -66,7 +66,7 @@ public partial class Shell
             }
             catch (Exception ex) { w.Warn(ex.Message); }
         }, true);
-        if (w.ShowDialog() == true)
+        if (w.ShowForm() == true)
             Refresh(false);
     }
 }

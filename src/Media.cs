@@ -57,11 +57,13 @@ public static partial class Media
         catch (System.ComponentModel.Win32Exception) { }
     }
     public static string Num(double x) => x.ToString("0.###", CultureInfo.InvariantCulture);
-    public static async Task<(double Duration, int Width, int Height, bool Audio)> Probe(string path, CancellationToken ct)
+    public static async Task<(double Duration, int Width, int Height, bool Audio)> Probe(string path, CancellationToken ct, List<string>? audioTracks = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        using var child = Launch(Paths.Ffprobe, "-v", "error", "-protocol_whitelist", "file,pipe,crypto,data", "-show_entries", "stream=codec_type,width,height,duration:stream_disposition=attached_pic:format=duration", "-of", "json", path);
+        string fields = "stream=codec_type,width,height,duration:stream_disposition=attached_pic:format=duration";
+        if (audioTracks != null) fields += ":stream_tags=language";
+        using var child = Launch(Paths.Ffprobe, "-v", "error", "-protocol_whitelist", "file,pipe,crypto,data", "-show_entries", fields, "-of", "json", path);
         using var reg = timeout.Token.Register(() => Stop(child));
         string raw = await child.StandardOutput.ReadToEndAsync(timeout.Token);
         await child.WaitForExitAsync(timeout.Token);
@@ -80,7 +82,11 @@ public static partial class Media
                 if (!s.TryGetProperty("codec_type", out var type))
                     continue;
                 if (type.GetString() == "audio")
+                {
                     audio = true;
+                    audioTracks?.Add(s.TryGetProperty("tags", out var tags) && tags.TryGetProperty("language", out var lang)
+                        ? lang.ToString() : "");
+                }
                 if (s.TryGetProperty("disposition", out var flags) && flags.TryGetProperty("attached_pic", out var art) && art.GetInt32() != 0)
                     continue;
                 if (type.GetString() == "video" && w == 0)

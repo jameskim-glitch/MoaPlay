@@ -184,7 +184,7 @@ internal sealed partial class FilmWindow
         dialog.Option("이동", Go, true);
         box.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; Go(); } };
         dialog.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
-        dialog.ShowDialog();
+        dialog.ShowForm();
     }
     void Fit()
     {

@@ -66,7 +66,7 @@ public static partial class UiAudit
             catch (Exception e) { error = e; }
             finally { if (compare.IsVisible) compare.Close(); }
         };
-        compare.ShowDialog();
+        compare.ShowForm();
         if (error != null)
             throw error;
         manager.Sheet.Close();
@@ -172,7 +172,7 @@ public static partial class UiAudit
             catch (Exception ex) { editorError = ex; }
             finally { if (editForm.IsVisible) editForm.Close(); }
         };
-        editForm.ShowDialog();
+        editForm.ShowForm();
         editPanel.Sheet.Close();
         if (editorError != null)
             throw editorError;

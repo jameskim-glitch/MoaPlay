@@ -52,6 +52,11 @@ public partial class App : Application
                 UiAudit.CaptionsRun(this);
                 return;
             }
+            if (e.Args.Contains("--batch-check"))
+            {
+                UiAudit.BatchRun(this);
+                return;
+            }
             if (e.Args.Contains("--update-check"))
             {
                 UiAudit.UpdateRun(this);

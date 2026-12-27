@@ -184,6 +184,18 @@
     </StackPanel>
    </Grid>
   </DataTemplate>
+  <DataTemplate x:Key="CaptionJobLine">
+   <Grid Margin="4,4,7,4">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="#F1F5FA" FontSize="14" TextTrimming="CharacterEllipsis" ToolTip="{Binding PathName}"/>
+     <TextBlock Text="{Binding Detail}" FontSize="12.5" Foreground="#ABB5C4" Margin="0,5,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}"/>
+    </StackPanel>
+    <Border Grid.Column="1" Padding="10,5" CornerRadius="7" Background="#232C38" VerticalAlignment="Center">
+     <TextBlock Text="{Binding Status}" FontSize="13" Foreground="{Binding Color}" FontWeight="SemiBold"/>
+    </Border>
+   </Grid>
+  </DataTemplate>
   <DataTemplate x:Key="BulkLine">
    <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="29"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
