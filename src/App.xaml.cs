@@ -57,6 +57,11 @@ public partial class App : Application
                 UiAudit.BatchRun(this);
                 return;
             }
+            if (e.Args.Contains("--power-check"))
+            {
+                UiAudit.PowerRun(this);
+                return;
+            }
             if (e.Args.Contains("--update-check"))
             {
                 UiAudit.UpdateRun(this);

@@ -15,12 +15,19 @@ public partial class Shell
         if (queueLink.Parent == null)
         {
             windowLinks.Put(queueLink);
-            queueLink.Click += (_, _) => ShowCaptionQueue();
+            queueLink.Click += (_, _) =>
+            {
+                if (Countdown != null) Countdown.BringBack();
+                else ShowCaptionQueue();
+            };
             queueLink.Hint("자막 작업 목록 열기   ·   진행 상황과 결과 확인");
         }
         queueLink.ShowIf(Jobs.Items.Count != 0);
         string prefix = Jobs.Paused && Jobs.Current == null ? "자막 대기" : "자막 작업";
         string label = Jobs.InBatch ? $"{prefix}  {Jobs.Done:N0}/{Jobs.Items.Count:N0}" : "자막 작업 결과";
+        if (Jobs.PowerOff != BatchPowerOff.Off) label += "  ·  PC 종료 예약";
+        if (Countdown != null) label = "PC 종료 안내 보기";
+        queueLink.Foreground = Paint(Jobs.PowerOff != BatchPowerOff.Off || Countdown != null ? Amber : Green);
         queueLink.Content = label;
         AutomationProperties.SetName(queueLink, label);
     }
@@ -63,6 +70,7 @@ internal sealed class CaptionQueueWindow : FrameWindow
     readonly Button open = Btn("자막 열기", null, "active", null, 34);
     readonly Button clear = Btn("결과 닫기", null, "ghost", null, 35);
     internal readonly ListBox List = new();
+    internal readonly BatchPowerOptions Power = new();
     CaptionTicket? Selected => List.SelectedItem as CaptionTicket;
 
     internal CaptionQueueWindow(Shell shell) : base("자막 작업 목록")
@@ -70,7 +78,7 @@ internal sealed class CaptionQueueWindow : FrameWindow
         home = shell;
         jobs = home.Jobs;
         Width = Math.Min(740, SystemParameters.WorkArea.Width - 24);
-        Height = Math.Min(622, SystemParameters.WorkArea.Height - 30);
+        Height = Math.Min(710, SystemParameters.WorkArea.Height - 30);
         MinWidth = 638;
         MinHeight = 474;
         Caption.Height = 48;
@@ -85,7 +93,7 @@ internal sealed class CaptionQueueWindow : FrameWindow
             ShowActivated = ShowInTaskbar = false;
         }
 #endif
-        var root = Stage.Put(GridOf("*", "a a * a a").Space(22, 19, 22, 17));
+        var root = Stage.Put(GridOf("*", "a a * a a a").Space(22, 19, 22, 17));
         var top = root.Put(GridOf("* a").Space(0, 0, 0, 15));
         top.Put(count);
         top.Put(Row(skip, pause.Space(5), stop.Space(8), clear, retry.Space(8)), 1);
@@ -109,7 +117,9 @@ internal sealed class CaptionQueueWindow : FrameWindow
         var bottom = root.Put(GridOf("* a").Space(0, 10), 0, 3);
         bottom.Put(summary);
         bottom.Put(Row(remove, open.Space(6)), 1);
-        var tail = root.Put(GridOf("* a").Space(0, 10), 0, 4);
+        root.Put(Power.Space(0, 10), 0, 4);
+        Power.Edited += jobs.SetPowerOff;
+        var tail = root.Put(GridOf("* a").Space(0, 10), 0, 5);
         tail.Put(foot.Space(0, 0, 10));
         tail.Put(Btn("닫기", Close, "", null, 36), 1);
         pause.Click += (_, _) => jobs.TogglePause();
@@ -148,9 +158,20 @@ internal sealed class CaptionQueueWindow : FrameWindow
         open.IsEnabled = Selected != null && home.Db.FindMovie(Selected.Key) is { Captioned: true };
     }
 
+    internal void ShowPowerResult()
+    {
+        if (jobs.InBatch || home.PowerResult == "") return;
+        foot.Text = home.PowerResult;
+        foot.ToolTip = home.PowerResult;
+        foot.Foreground = Paint(Amber);
+    }
+
     void Update()
     {
         bool live = jobs.InBatch, active = jobs.Current is { State: CaptionState.Running };
+        Power.ShowIf(live);
+        Power.IsEnabled = live && !jobs.Stopping && jobs.Remaining > 0;
+        if (Power.Choice != jobs.PowerOff) Power.Sync(jobs.PowerOff);
         if (active && lastActive != jobs.Current && IsLoaded && List.SelectedItem == null && !List.IsMouseOver)
             List.ScrollIntoView(jobs.Current!);
         lastActive = jobs.Current;
@@ -182,6 +203,9 @@ internal sealed class CaptionQueueWindow : FrameWindow
         foot.Text = live ? jobs.Paused && !active ? "이어서 시작을 누르면 대기 중인 영상부터 처리합니다." :
             "이 창을 닫아도 작업은 계속됩니다. 라이브러리 상단에서 다시 열 수 있습니다." :
             "원본 영상과 기존 자막은 그대로 유지됩니다.";
+        foot.Foreground = Paint(Soft);
+        foot.ToolTip = null;
+        ShowPowerResult();
         Selection();
     }
 }

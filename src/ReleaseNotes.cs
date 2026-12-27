@@ -10,10 +10,10 @@ internal static class ReleaseNotes
 {
     // Kept with the executable so the installed version can be read offline.
     internal const string Current = """
-        - 카드나 목록에서 여러 영상을 선택해 자동 자막과 한국어 번역을 한 번에 실행할 수 있습니다.
-        - 기존 SRT·VTT 자막만 번역할 수 있습니다. 원본 영상과 기존 자막은 그대로 유지됩니다.
-        - 자막 작업 목록에서 진행률을 보고 일시정지하거나 실패한 작업을 다시 시도하세요. 다음 실행 때 남은 작업을 이어갈 수 있습니다.
-        - 재생 창과 라이브러리를 따로 최소화하고 전환할 수 있습니다. 영상을 보면서 목록 검색과 자막 작업을 계속하세요.
+        - 일괄 자막 생성과 한국어 번역이 끝나면 PC를 자동 종료할 수 있습니다.
+        - 일괄 자막 설정이나 자막 작업 목록에서 켜세요. 이번 목록에만 적용되며, 처리 중 자동 절전을 막습니다.
+        - 종료 60초 전에 안내합니다. PC 종료 취소 버튼, Esc 또는 창 닫기로 취소할 수 있습니다.
+        - 실패하면 기본적으로 종료하지 않습니다. 한 편 이상 저장했다면 일부 실패해도 종료하도록 선택할 수 있습니다.
         """;
     internal sealed record Line(string Text, bool Header = false, bool Bullet = false);
     static readonly Regex Hidden = new(@"<!--[\s\S]*?-->|<[^<>\n]+>|[\p{Cc}\p{Cf}-[\n]]", RegexOptions.NonBacktracking);

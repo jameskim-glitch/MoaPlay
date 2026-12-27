@@ -184,12 +184,15 @@ public partial class Shell
             .Concat(captionSelection.Select(Db.FindMovie).OfType<Movie>()).DistinctBy(m => m.Key)
             .Where(m => !Jobs.Applies(m)).ToArray();
         if (chosen.Length == 0) { Toast("이미 모두 자막 작업 목록에 있습니다."); return; }
-        var options = new CaptionOptions(this, Pref, true, [], 0, chosen, Jobs.InBatch);
+        var options = new CaptionOptions(this, Pref, true, [], 0, chosen, Jobs.InBatch, Jobs.PowerOff);
         if (!options.Window.ShowForm() || closing) return;
         try
         {
             Db.SaveSettings();
-            int count = Jobs.Enqueue(chosen, options.Batch());
+            // The previous batch may have ended, or its shutdown choice may
+            // have been edited in the queue while this sheet was open.
+            int count = Jobs.Enqueue(chosen, options.Batch(),
+                options.Power is { Touched: true } power ? power.Choice : null);
             if (count == 0) { Toast("추가할 수 있는 영상이 없습니다."); return; }
             ResetCaptionSelection();
             ShowPage(false);

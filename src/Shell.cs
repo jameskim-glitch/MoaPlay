@@ -198,6 +198,7 @@ public partial class Shell : FrameWindow
         Loaded += (_, _) => { ready = true; Refresh(); };
         Closing += (_, e) =>
         {
+            if (Countdown != null) CancelPowerOff("모아플레이 종료를 선택해 PC 종료를 취소했습니다.");
             if (queueWindow is { HasPrompt: true })
             {
                 queueWindow.BringBack();
@@ -218,6 +219,7 @@ public partial class Shell : FrameWindow
             }
             if (!ClosePlayback()) { e.Cancel = true; return; }
             closing = true;
+            SetAwake(false);
             StopUpdates();
             importing?.Cancel();
             Jobs.Shutdown();
@@ -232,13 +234,9 @@ public partial class Shell : FrameWindow
         };
         SetupStore();
         Jobs.PreserveEditor = m => PlayerWindow is { } v && v.Movie == m && v.HasCaptionDraft;
+        Jobs.Changed += PowerChanged;
         Jobs.Changed += UpdateJob;
-        Jobs.BatchFinished += message =>
-        {
-            if (closing) return;
-            Toast(message);
-            Refresh(false);
-        };
+        Jobs.BatchFinished += EndBatch;
         Jobs.Finished += (m, message) =>
         {
             if (closing)

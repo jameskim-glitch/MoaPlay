@@ -11,6 +11,7 @@ internal sealed class CaptionOptions
     internal readonly CheckBox Korean, Detect, Cpu;
     readonly bool isBatch;
     internal readonly CheckBox Skip = Check("완성된 자막 건너뛰기", true);
+    internal BatchPowerOptions? Power { get; }
     internal bool TranslateOnly => Scope.SelectedIndex == (isBatch ? 1 : 2);
     internal bool Translate => TranslateOnly || (Source is "ja" or "en" or "zh" && Korean.IsChecked == true);
     RecognitionMode RecognitionChoice => (RecognitionMode)Recognition.SelectedIndex;
@@ -18,7 +19,7 @@ internal sealed class CaptionOptions
     string Source => Speech.Languages[Language.SelectedIndex];
 
     internal CaptionOptions(Window owner, Preferences prefs, bool hasCues, string[] audio, int selected,
-        IReadOnlyList<Movie>? batch = null, bool append = false)
+        IReadOnlyList<Movie>? batch = null, bool append = false, BatchPowerOff initialPower = BatchPowerOff.Off)
     {
         isBatch = batch != null;
         Window = new Sheet(owner, isBatch ? "일괄 자막 설정" : "자동 자막 만들기", isBatch ? 598 : 538);
@@ -71,6 +72,7 @@ internal sealed class CaptionOptions
         {
             body.Put(Skip.Space(0, 15));
             body.Put(batchHint.Space(0, 7)).LineHeight = 20;
+            Power = body.Put(new BatchPowerOptions(initialPower).Space(0, 14));
         }
         body.Put(Rule().Space(0, 17, 0, 14));
         var bottom = body.Put(GridOf("* a"));

@@ -2,6 +2,14 @@ using System.Collections.ObjectModel;
 
 namespace MoaPlay;
 
+// A choice on the current queue, never a preference or a persisted request.
+internal enum BatchPowerOff { Off, OnSuccess, AllowPartialFailure }
+internal sealed record BatchEnd(int Id, string Summary, BatchPowerOff Choice, int Written, int Failures, bool Interrupted)
+{
+    internal bool CanPowerOff => Choice != BatchPowerOff.Off && !Interrupted && Written > 0 &&
+        (Failures == 0 || Choice == BatchPowerOff.AllowPartialFailure);
+}
+
 public sealed class CaptionTasks
 {
     sealed class TranslationProgress(IProgress<SpeechStatus> ui) : IProgress<SpeechStatus>
@@ -25,6 +33,9 @@ public sealed class CaptionTasks
     internal bool Paused { get; private set; }
     internal bool Stopping => stopping;
     internal int BatchId { get; private set; }
+    internal BatchPowerOff PowerOff { get; private set; }
+    internal bool KeepingAwake => PowerOff != BatchPowerOff.Off && !stopping && !leaving &&
+        InBatch && (!Paused || Current != null);
     internal bool InBatch => driving || pending.Count > 0;
     internal int Remaining => pending.Count;
     internal int Done => Items.Count - Remaining;
@@ -38,7 +49,7 @@ public sealed class CaptionTasks
     internal Task Completion { get; private set; } = Task.CompletedTask;
     public event Action? Changed;
     public event Action<Movie, string>? Finished;
-    internal event Action<string>? BatchFinished;
+    internal event Action<BatchEnd>? BatchFinished;
     public bool Busy => cancel != null || InBatch;
     public string CurrentKey { get; private set; } = "";
     public string Label { get; private set; } = "";
@@ -67,16 +78,25 @@ public sealed class CaptionTasks
     internal void Clear()
     {
         if (Busy) return;
+        PowerOff = BatchPowerOff.Off;
         Items.Clear();
         savedCount = reviewCount = skippedCount = failedCount = stoppedCount = 0;
         Changed?.Invoke();
     }
 
-    internal int Enqueue(IEnumerable<Movie> movies, BatchOptions options)
+    internal void SetPowerOff(BatchPowerOff choice)
+    {
+        if (leaving || !InBatch || stopping || PowerOff == choice || !Enum.IsDefined(choice)) return;
+        if (Remaining == 0 && choice != BatchPowerOff.Off) return;
+        PowerOff = choice;
+        Changed?.Invoke();
+    }
+
+    internal int Enqueue(IEnumerable<Movie> movies, BatchOptions options, BatchPowerOff? powerOff = null)
     {
         if (!options.Valid) throw new InvalidOperationException("자막 언어와 번역 방식을 확인하세요.");
         return Submit(movies.DistinctBy(m => m.Key)
-            .Where(m => ReferenceEquals(db.FindMovie(m.Key), m)).Select(m => CaptionRequest.For(m, options)));
+            .Where(m => ReferenceEquals(db.FindMovie(m.Key), m)).Select(m => CaptionRequest.For(m, options)), powerOff);
     }
 
     internal int Retry()
@@ -86,7 +106,7 @@ public sealed class CaptionTasks
             .DistinctBy(r => r.Key));
     }
 
-    int Submit(IEnumerable<CaptionRequest> requests)
+    int Submit(IEnumerable<CaptionRequest> requests, BatchPowerOff? powerOff = null)
     {
         if (leaving || stopping || Busy && !InBatch) return 0;
         var extra = requests.Where(r => db.FindMovie(r.Key) != null && !pending.Contains(r.Key)).ToArray();
@@ -98,6 +118,8 @@ public sealed class CaptionTasks
             Clear();
         }
         foreach (var job in extra) Add(new(job, db.FindMovie(job.Key)!.DisplayTitle));
+        if (powerOff is { } value && Enum.IsDefined(value)) PowerOff = value;
+        if (PowerOff != BatchPowerOff.Off) Changed?.Invoke();
         if (!driving && !Paused) Completion = Drive();
         else UpdateWaiting();
         return extra.Length;
@@ -117,12 +139,18 @@ public sealed class CaptionTasks
         else Changed?.Invoke();
     }
 
-    internal void SkipCurrent() => cancel?.Cancel();
+    internal void SkipCurrent()
+    {
+        if (cancel == null) return;
+        SetPowerOff(BatchPowerOff.Off);
+        cancel.Cancel();
+    }
 
     internal void RemoveWaiting(CaptionTicket ticket)
     {
         if (ticket.State != CaptionState.Waiting || !pending.Contains(ticket.Key) || leaving) return;
         db.SaveRequest(ticket.Key, null);
+        if (Remaining == 1) PowerOff = BatchPowerOff.Off;
         FinishTicket(ticket, CaptionState.Skipped, "대기 목록에서 제외했습니다.");
         if (!driving && Remaining == 0) CompleteBatch();
         else UpdateWaiting();
@@ -132,6 +160,7 @@ public sealed class CaptionTasks
     {
         if (InBatch && !leaving)
         {
+            PowerOff = BatchPowerOff.Off;
             db.ClearCaptionQueue();
             stopping = true;
             while (waiting.TryDequeue(out var next))
@@ -147,6 +176,7 @@ public sealed class CaptionTasks
     {
         // Do not dequeue, erase or restart outstanding work during shutdown.
         leaving = true;
+        PowerOff = BatchPowerOff.Off;
         cancel?.Cancel();
     }
 
@@ -165,12 +195,14 @@ public sealed class CaptionTasks
     }
     void CompleteBatch()
     {
+        var end = new BatchEnd(BatchId, Summary, PowerOff, savedCount + reviewCount, failedCount, stopping || Paused || leaving);
+        PowerOff = BatchPowerOff.Off;
         waiting.Clear();
         Paused = stopping = false;
         Label = "";
         Percent = 0;
         Changed?.Invoke();
-        BatchFinished?.Invoke("자막 작업 종료   ·   " + Summary);
+        BatchFinished?.Invoke(end);
     }
 
     async Task Drive()
