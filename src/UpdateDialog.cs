@@ -18,7 +18,7 @@ internal sealed class UpdateDialog
     readonly TextBlock status = Txt("새 버전을 확인하고 있습니다", 19, White, true, true);
     readonly TextBlock detail = Txt("", 13, Soft, false, true);
     readonly TextBlock current = Txt("", 12, Soft);
-    readonly StackPanel summary = Col(), files = Col();
+    readonly StackPanel notes = Col(), summary = Col(), files = Col();
     readonly ProgressBar meter = new() { Minimum = 0, Maximum = 1, Height = 5, Foreground = Paint(Green),
         Background = Paint(Line), BorderThickness = new(0) };
     readonly CheckBox automatic;
@@ -44,6 +44,8 @@ internal sealed class UpdateDialog
         panel.Put(detail);
         panel.Put(meter.Space(0, 14, 0, 8));
         panel.Put(current);
+        Window.Body.Put(notes);
+        ReleaseNotes.Preview(Window, notes, shell.Announced);
         Window.Body.Put(summary);
         Window.Body.Put(files);
         Window.Body.Put(Rule().Space(0, 20, 0, 17));
@@ -149,6 +151,7 @@ internal sealed class UpdateDialog
             latest = await feed.Check(token);
             token.ThrowIfCancellationRequested();
             shell.ShowRelease(latest);
+            ReleaseNotes.Preview(Window, notes, shell.Announced);
             if (latest.Version <= UpdateFeed.Installed)
             {
                 Info("최신 버전을 사용 중입니다", $"마지막 확인   {DateTime.Now:yyyy. MM. dd.  HH:mm}", Green);

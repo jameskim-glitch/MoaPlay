@@ -91,7 +91,13 @@ internal sealed class UpdateFeed
                 !digest.StartsWith("sha256:", StringComparison.Ordinal) || !IsHash(digest[7..])) continue;
             assets.Add(new(name, entry.GetProperty("size").GetInt64(), digest[7..]));
         }
-        return new(version, [.. assets]);
+        return new(version, [.. assets])
+        {
+            Notes = info.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String
+                ? body.GetString() ?? "" : "",
+            Published = info.TryGetProperty("published_at", out var date) && date.ValueKind == JsonValueKind.String &&
+                date.TryGetDateTimeOffset(out var published) ? published : null
+        };
     }
 
     public async Task<UpdatePlan> Plan(string root, UpdateRelease release, IProgress<UpdateProgress>? progress, CancellationToken cancel)

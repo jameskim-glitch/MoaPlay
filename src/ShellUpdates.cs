@@ -13,7 +13,8 @@ public partial class Shell
     Button updateNotice = null!;
     CancellationTokenSource? automaticCheck;
     internal UpdateFeed Updates { get; } = new();
-    internal Version? Available { get; private set; }
+    internal UpdateRelease? Announced { get; private set; }
+    internal Version? Available => Announced?.Version;
     internal bool AutoUpdates => Pref.AutoUpdates;
 
     void SetupUpdates(StackPanel foot)
@@ -67,7 +68,7 @@ public partial class Shell
     }
     internal void ShowRelease(UpdateRelease? release)
     {
-        Available = release != null && release.Version > UpdateFeed.Installed ? release.Version : null;
+        Announced = release != null && release.Version > UpdateFeed.Installed ? release : null;
         updateLabel.Text = $"{Available} 업데이트";
         System.Windows.Automation.AutomationProperties.SetName(updateNotice, updateLabel.Text);
         updateNotice.ShowIf(Available != null && AutoUpdates);
@@ -80,7 +81,9 @@ public partial class Shell
         void RefreshInfo() => info.Text = $"현재 {UpdateFeed.Installed}   ·   " +
             (Available != null ? $"새 버전 {Available}" : AutoUpdates ? "자동 확인 켜짐" : "자동 확인 꺼짐");
         RefreshInfo();
-        row.Put(Col(Txt("앱 업데이트", 15, White, true), info));
+        row.Put(Col(Txt("앱 업데이트", 15, White, true), info,
+            Btn("현재 버전 변경 내역", () => ReleaseNotes.Show(settings), "ghost", null, 30)
+                .Space(0, 5).At(HorizontalAlignment.Left)));
         row.Put(ActionBtn("refresh", "업데이트 확인", () => { OpenUpdates(settings); RefreshInfo(); }, "active"), 1);
         settings.Body.Put(Rule().Space(0, 0, 0, 16));
     }

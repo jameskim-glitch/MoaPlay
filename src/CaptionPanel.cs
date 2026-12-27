@@ -473,56 +473,11 @@ public partial class Viewer
             engine.Paused = true;
         if (loadedPath == Movie.Subtitle && !dirty)
             LoadSelected();
-        var w = new Sheet(this, "자동 자막 만들기", 486);
-        var language = Combo(Speech.LanguageLabels, Math.Max(0, Array.IndexOf(Speech.Languages, Pref.Lang)));
-        var mode = Combo(cues.Count > 0 ? ["영상 전체 음성 인식", "현재 위치부터 1분만 시험", "현재 자막을 한국어로 번역"] : ["영상 전체 음성 인식", "현재 위치부터 1분만 시험"]);
-        var trans = Check("한국어로 번역하고 원문도 보관", Pref.TranslateKorean);
-        var detect = Check("말소리 구간만 인식", Pref.Vad);
-        var cpu = Check("CPU만 사용", Pref.Cpu);
-        w.Body.Put(Field("작업 범위", mode));
-        w.Body.Put(Field("원본 언어", language).Space(0, 15));
-        var streams = Combo(audioIds.Count > 0 ? audioChoices.Items.Cast<string>().ToArray() : ["기본 오디오"], Math.Max(0, audioChoices.SelectedIndex));
-        var chooseAudio = w.Body.Put(Field("인식할 음성 트랙", streams).Space(0, 15));
-        w.Body.Put(trans.Space(0, 19));
-        w.Body.Put(detect.Space(0, 15));
-        w.Body.Put(cpu.Space(0, 15));
-        var hint = w.Body.Put(Txt("", 13, Soft, false, true).Space(0, 18, 0, 0));
-        hint.LineHeight = 20;
-        void Options()
-        {
-            bool valid = Speech.Languages[language.SelectedIndex] is "ja" or "en" or "zh";
-            trans.IsEnabled = valid && mode.SelectedIndex != 2;
-            if (mode.SelectedIndex == 2)
-                trans.IsChecked = true;
-            detect.IsEnabled = mode.SelectedIndex != 2;
-            chooseAudio.ShowIf(audioIds.Count > 1 && mode.SelectedIndex != 2);
-            hint.Text = valid ? "모든 처리는 이 PC에서 이루어집니다. 작업 중 라이브러리로 돌아가도 계속 진행됩니다. 기존 자막은 유지됩니다." : "원어 자막을 만듭니다. 한국어 번역을 원하시면 원본 언어를 일본어, 영어, 중국어 중 하나로 지정하세요.";
-        }
-        language.SelectionChanged += (_, _) => Options();
-        mode.SelectionChanged += (_, _) => Options();
-        Options();
-        w.Option("취소");
-        w.Option("시작", () =>
-        {
-            string lang = Speech.Languages[language.SelectedIndex];
-            if (mode.SelectedIndex == 2 && lang is not ("ja" or "en" or "zh"))
-            {
-                w.Warn("번역할 자막의 원본 언어를 지정해 주세요.");
-                return;
-            }
-            w.Finish();
-        }, true);
-        if (w.ShowDialog() != true)
-            return;
-        Pref.Lang = Speech.Languages[language.SelectedIndex];
-        Pref.Cpu = cpu.IsChecked == true;
-        Pref.TranslateKorean = trans.IsChecked == true;
-        Pref.Vad = detect.IsChecked == true;
+        var options = new CaptionOptions(this, Pref, cues.Count > 0,
+            audioIds.Count > 0 ? audioChoices.Items.Cast<string>().ToArray() : [], audioChoices.SelectedIndex);
+        if (options.Window.ShowDialog() != true) return;
         Db.SaveSettings();
-        bool shortTest = mode.SelectedIndex == 1;
-        bool translateOnly = mode.SelectedIndex == 2;
-        var job = new SpeechJob(Movie.FilePath, Pref.Lang, Pref.Cpu, shortTest ? engine?.Time ?? 0 : 0, shortTest ? 60 : 0, Pref.Vad, translateOnly ? cues.ToArray() : null, Math.Max(0, streams.SelectedIndex));
-        _ = Jobs.Start(Movie, job, translateOnly || trans.IsEnabled && Pref.TranslateKorean);
+        _ = Jobs.Start(Movie, options.Job(Movie.FilePath, engine?.Time ?? 0, cues), options.Translate);
     }
     void OnProgress()
     {

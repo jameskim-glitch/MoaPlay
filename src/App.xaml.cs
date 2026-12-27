@@ -42,6 +42,16 @@ public partial class App : Application
                 return;
             }
 #if AUDIT
+            if (e.Args.Contains("--models-live"))
+            {
+                UiAudit.ModelRun(this);
+                return;
+            }
+            if (e.Args.Contains("--captions-check"))
+            {
+                UiAudit.CaptionsRun(this);
+                return;
+            }
             if (e.Args.Contains("--update-check"))
             {
                 UiAudit.UpdateRun(this);

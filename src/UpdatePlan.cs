@@ -10,6 +10,9 @@ namespace MoaPlay;
 internal sealed record UpdateAsset(string Name, long Size, string Sha256);
 internal sealed record UpdateRelease(Version Version, UpdateAsset[] Assets)
 {
+    // Display-only fields never cross the installer boundary.
+    [JsonIgnore] public string Notes { get; init; } = "";
+    [JsonIgnore] public DateTimeOffset? Published { get; init; }
     public string Url => $"{UpdateFeed.Site}/releases/tag/v{Version}";
     public string DownloadUrl(UpdateAsset asset) => $"{UpdateFeed.Site}/releases/download/v{Version}/{asset.Name}";
     public UpdateAsset Require(string name)

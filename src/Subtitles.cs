@@ -98,60 +98,8 @@ public static class Subs
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
-    // Keep generated captions short. Prefer sentence and phrase boundaries,
-    // and align estimated cuts with a nearby pause detected in the original audio.
-    public static IEnumerable<Cue> Readable(Cue source, List<double> pauses)
-    {
-        var text = source.Text.Trim();
-        double length = source.End - source.Start;
-        if (length < 1.8 || text.Length < 5)
-        {
-            yield return source;
-            yield break;
-        }
-        var parts = new List<string>();
-        int first = 0;
-        for (int i = 0; i < text.Length; i++)
-        {
-            int count = i - first + 1;
-            if (char.IsHighSurrogate(text[i]))
-                continue;
-            bool punct = "。！？!?…".Contains(text[i]) || (text[i] == '.' && (i + 1 == text.Length || char.IsWhiteSpace(text[i + 1])));
-            bool soft = "、,， ".Contains(text[i]);
-            bool split = (punct && count >= 4) || (soft && count >= 30) || count >= 43;
-            if (!split)
-                continue;
-            parts.Add(text[first..(i + 1)]);
-            first = i + 1;
-        }
-        if (first < text.Length)
-            parts.Add(text[first..]);
-        if (parts.Count < 2)
-        {
-            yield return source;
-            yield break;
-        }
-        double begin = source.Start;
-        int offset = 0, at = 0;
-        foreach (var part in parts)
-        {
-            offset += part.Length;
-            double expected = source.Start + length * offset / text.Length;
-            double cut = pauses.Where(x => x > begin + .7 && x < source.End - .7 && Math.Abs(expected - x) < .7)
-                .OrderBy(x => Math.Abs(x - expected)).FirstOrDefault(expected);
-            if (cut - begin < .95 || source.End - cut < .95 || offset >= text.Length)
-                continue;
-            string line = text[at..offset].Trim();
-            if (line == "")
-                continue;
-            cut = Math.Round(cut, 3);
-            yield return new(begin, cut, line);
-            at = offset;
-            begin = cut;
-        }
-        if (at < text.Length && !string.IsNullOrWhiteSpace(text[at..]))
-            yield return new(begin, source.End, text[at..].Trim());
-    }
+    public static IEnumerable<Cue> Readable(Cue source, List<double> pauses) =>
+        CaptionTiming.Divide(source, pauses.ConvertAll(p => new SpeechPause(p, p)));
     public static string SaveCopy(Movie movie, IEnumerable<Cue> cues, string label)
     {
         string file = Path.Combine(Paths.Captions, $"{movie.Key}.{DateTime.Now:yyyyMMdd-HHmmssfff}.{Guid.NewGuid():N}.{label}.srt");
@@ -160,8 +108,10 @@ public static class Subs
     }
 }
 
-public sealed record SpeechJob(string FilePath, string Language, bool Cpu, double Offset = 0, double Length = 0, bool Detect = true, Cue[]? TranslateLines = null, int Audio = 0);
-public sealed record SpeechStatus(int Percent, string Message, int Count = 0, bool Failed = false);
+public sealed record SpeechJob(string FilePath, string Language, bool Cpu, double Offset = 0, double Length = 0, bool Detect = true,
+    Cue[]? TranslateLines = null, int Audio = 0, RecognitionMode Recognition = RecognitionMode.Fast,
+    TranslationMode Translation = TranslationMode.Dialogue);
+public sealed record SpeechStatus(int Percent, string Message, int Count = 0, bool Failed = false, int Untranslated = 0);
 
 public static class Speech
 {
@@ -173,8 +123,9 @@ public static class Speech
     {
         if (!File.Exists(job.FilePath) || !Scanner.Video(job.FilePath))
             throw new IOException("영상 파일을 찾을 수 없습니다.");
-        if (!File.Exists(Paths.Whisper))
-            throw new IOException("Engine 폴더에서 음성 인식 모델을 찾을 수 없습니다.");
+        string model = job.Recognition == RecognitionMode.Large ? CaptionModels.Large.Local : Paths.Whisper;
+        if (!File.Exists(model))
+            throw new InvalidDataException("음성 인식 모델이 없습니다. 자막 모델 관리에서 파일을 확인해 주세요.");
         if (!Languages.Contains(job.Language))
             throw new InvalidDataException("인식할 언어를 선택하세요.");
         var info = await Media.Probe(job.FilePath, ct);
@@ -185,9 +136,11 @@ public static class Speech
             full = full > 0 ? Math.Min(full, job.Length) : job.Length;
         progress(new(1, "음성 인식 모델을 준비하고 있습니다"));
         RuntimeOptions.RuntimeLibraryOrder = job.Cpu ? [RuntimeLibrary.Cpu] : [RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu];
-        using var factory = WhisperFactory.FromPath(Path.GetFileName(Paths.Whisper), new WhisperFactoryOptions { UseGpu = !job.Cpu, UseFlashAttention = true });
+        using var factory = WhisperFactory.FromPath(Path.GetFileName(model), new WhisperFactoryOptions { UseGpu = !job.Cpu, UseFlashAttention = true });
         var builder = factory.CreateBuilder().WithThreads(Math.Clamp(Environment.ProcessorCount / 2, 2, 8)).WithNoContext().WithTemperature(0).WithTemperatureInc(.2f)
-            .WithTokenTimestamps().WithMaxSegmentLength(88).SplitOnWord();
+            .WithTokenTimestamps().WithMaxSegmentLength(88).SplitOnWord().WithProbabilities();
+        if (job.Recognition is RecognitionMode.Detailed or RecognitionMode.Large)
+            builder.WithBeamSearchSamplingStrategy(options => options.WithBeamSize(3));
         if (job.Language == "auto")
             builder.WithLanguageDetection();
         else
@@ -236,7 +189,7 @@ public static class Speech
                 double stop = last ? seconds : seconds - 2;
                 double shift = samplesDone / (double)Rate;
                 var windows = new List<(double A, double B)>();
-                var pauses = new List<double>();
+                var pauses = CaptionTiming.Prepare(data, job.Offset + shift);
                 double previous = -1;
                 if (vad != null)
                 {
@@ -246,8 +199,11 @@ public static class Speech
                         double a = Math.Max(0, s.Start.TotalSeconds - .22), b = Math.Min(seconds, s.End.TotalSeconds + .28);
                         if (b <= a)
                             continue;
-                        if (previous > 0)
-                            pauses.Add(job.Offset + shift + (previous + s.Start.TotalSeconds) / 2);
+                        if (previous > 0 && s.Start.TotalSeconds - previous > .10)
+                        {
+                            var gap = new SpeechPause(job.Offset + shift + previous, job.Offset + shift + s.Start.TotalSeconds);
+                            if (!pauses.Any(p => p.Start < gap.End && p.End > gap.Start)) pauses.Add(gap);
+                        }
                         previous = s.End.TotalSeconds;
                         if (windows.Count > 0 && a - windows[^1].B <= 2.4 && b - windows[^1].A < 28)
                             windows[^1] = (windows[^1].A, b);
@@ -272,17 +228,20 @@ public static class Speech
                     if (a >= stop - .001)
                         break;
                     int start = Math.Max(0, (int)Math.Round(a * Rate)), end = Math.Min(data.Length, (int)Math.Round(Math.Min(stop, b) * Rate));
-                    if (end - start < Rate / 5)
+                    if (end - start < Rate / 5 || CaptionTiming.Stationary(data.AsSpan(start, end - start)))
                         continue;
                     Report(shift + a);
                     ReadOnlyMemory<float> piece = data.AsMemory(start, end - start);
                     await foreach (var s in processor.ProcessAsync(piece, ct))
                     {
                         string text = s.Text.Trim();
-                        if (text.Length == 0 || text is "[BLANK_AUDIO]" or "[MUSIC]" or "[Music]")
+                        if (text.Length == 0 || text is "[BLANK_AUDIO]" or "[MUSIC]" or "[Music]" ||
+                            s.NoSpeechProbability >= .75 && s.Probability < .48)
                             continue;
                         double origin = job.Offset + shift + a;
-                        double from = origin + s.Start.TotalSeconds, to = Math.Min(job.Offset + shift + Math.Min(stop, b), origin + s.End.TotalSeconds);
+                        double limit = job.Offset + shift + Math.Min(stop, b);
+                        var (from, to) = CaptionTiming.Align(origin + s.Start.TotalSeconds,
+                            Math.Min(limit, origin + s.End.TotalSeconds), limit, pauses);
                         if (lines.Count > 0)
                         {
                             if (lines[^1].Text == text && from <= lines[^1].End + .15 && text.Length > 10)
@@ -290,7 +249,7 @@ public static class Speech
                             from = Math.Max(from, lines[^1].End);
                         }
                         if (to - from >= .07)
-                            lines.AddRange(Subs.Readable(new(Math.Round(from, 3), Math.Round(to, 3), text), pauses));
+                            lines.AddRange(CaptionTiming.Divide(new(Math.Round(from, 3), Math.Round(to, 3), text), pauses));
                     }
                 }
                 int consumed = Math.Clamp((int)Math.Round(stop * Rate), 1, data.Length);
@@ -306,6 +265,7 @@ public static class Speech
                 throw new InvalidDataException("영상에서 오디오를 읽는 중 오류가 발생했습니다.");
             if (lines.Count == 0)
                 throw new InvalidDataException("대사를 찾지 못했습니다. 언어를 지정하거나 ‘말소리 구간만 인식’을 꺼 보세요.");
+            CaptionTiming.Finish(lines, job.Offset, job.Offset + samplesDone / (double)Rate);
             progress(new(100, $"인식 완료   ·   {backend}", lines.Count));
             return lines;
         }
@@ -343,7 +303,7 @@ public static class Speech
             Directory.SetCurrentDirectory(Paths.Tools);
             var job = JsonSerializer.Deserialize<SpeechJob>(File.ReadAllText(JsonFile(id, "job")), JsonOptions)!;
             var result = job.TranslateLines is { Length: > 0 } rows ?
-                await Translate.Korean(rows, job.Language, job.Cpu, s => PublishStatus(id, s), CancellationToken.None) :
+                await Translate.Korean(rows, job.Language, job.Cpu, s => PublishStatus(id, s), CancellationToken.None, job.Translation) :
                 await Recognize(job, s => PublishStatus(id, s), CancellationToken.None);
             Subs.Export(Path.Combine(JobFolder(id), "result.srt"), result);
             return 0;

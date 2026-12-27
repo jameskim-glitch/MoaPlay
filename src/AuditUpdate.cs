@@ -65,6 +65,19 @@ public static partial class UiAudit
                 .All(x => !UpdateFeed.AllowedHost(new(x))), "HTTPS and exact release hosts only");
         var release = await feed.Check(token);
         Check(release.Version > UpdateFeed.Installed && server.Requests == 1, "startup check is metadata only");
+        Check(release.Published?.Year == 2026 && release.Notes == server.Body, "date and release notes from one request");
+        var wire = JsonSerializer.Serialize(release, UpdatePlan.Json);
+        Check(!wire.Contains("notes") && !wire.Contains("published"), "installer never receives release text");
+        var savedBody = server.Body;
+        server.Body = null;
+        Check((await feed.Check(token)).Notes == "", "releases with null body stay installable");
+        server.Body = savedBody;
+        var notes = ReleaseNotes.Read("## 주요 변경\r\n- **자막**   [가이드](https://example.invalid)\n<!-- 숨김\n내용 -->\n- <b>안내</b>\u202E &amp; `재생`");
+        Check(notes.Length == 3 && notes[0].Header && notes[1] is { Bullet: true, Text: "자막 가이드" } &&
+            notes[2].Text == "안내 & 재생", "GitHub Markdown rendered as plain text");
+        Check(ReleaseNotes.Read(" \n<!-- hidden -->").Length == 0 &&
+            ReleaseNotes.Read(string.Concat(Enumerable.Repeat("- 내용\n", 50000))).Length == 121 &&
+            ReleaseNotes.Read(new string('x', 16001))[0].Text.Length == 801, "empty and very long notes bounded");
         server.Draft = true;
         await Reject(() => feed.Check(token), "reject drafts");
         server.Draft = false;

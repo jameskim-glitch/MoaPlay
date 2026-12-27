@@ -53,7 +53,8 @@ internal static class Localize
         if (cues.Length == 0)
             return input;
         // Only text from the remote work record enters the local worker. No media filename is required.
-        var rows = await Speech.Run(new SpeechJob("", "ja", cpu, TranslateLines: cues), new Progress<SpeechStatus>(s => update(s.Percent)), ct);
+        var rows = await Speech.Run(new SpeechJob("", "ja", cpu, TranslateLines: cues, Translation: TranslationMode.Catalog),
+            new Progress<SpeechStatus>(s => update(s.Percent)), ct);
         ct.ThrowIfCancellationRequested();
         if (rows.Count != cues.Length)
             throw new InvalidDataException("작품 정보 번역 결과를 확인하지 못했습니다.");

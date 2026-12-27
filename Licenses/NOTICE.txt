@@ -1,4 +1,4 @@
-MoaPlay 1.7.0  •  Windows x64
+MoaPlay 1.8.0  •  Windows x64
 Third-party notices, component sources and build information
 
 The audio and video tools, models, fonts, libraries, and runtimes listed here
@@ -57,6 +57,22 @@ https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-large-v3-turbo-q5_0.
 https://github.com/ggml-org/whisper.cpp • see whispercpp-LICENSE.txt
 Whisper.net 1.9.6 • https://github.com/sandrohanea/whisper.net
 See Whisper.net.txt • runtime libraries for CPU and Vulkan.
+
+Optional models available on request in the caption model manager
+The optional Whisper large-v3 and Hy-MT3 weights are downloaded directly
+from Hugging Face. They are not included in the release archives.
+The model manager also supports the Tri conversion listed below. A model
+request carries no library data, subtitles, filenames from the user or media.
+
+Whisper large-v3 • OpenAI • MIT, whisper-LICENSE.txt
+https://huggingface.co/openai/whisper-large-v3
+whisper.cpp GGML Q5_0 conversion • ggerganov, GGML contributors
+https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-q5_0.bin
+SHA256 d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1
+
+Hy-MT3-1.8B GGUF Q8_0 • Tencent • Apache 2.0, Apache-2.0.txt
+https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/tree/02969629feae5b30a9c084179517a5de188f8862
+SHA256 03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8
 
 Silero VAD • Silero Team • MIT, silero-LICENSE.txt
 https://github.com/snakers4/silero-vad

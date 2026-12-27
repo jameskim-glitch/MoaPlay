@@ -20,6 +20,7 @@ internal sealed class AuditUpdateServer : HttpMessageHandler
     public bool Draft, Preview, WrongDigest, FailHost, Full, Truncate, BadRange, Corrupt, Offline, OmitManifest, BadLink;
     public int Requests;
     public string? OverrideTag;
+    public string? Body = "## 변경 내역\n- **자막** 표시 개선\n- [재생 목록](https://example.invalid/) 정렬 개선\n## 설치\n- 앱에서 업데이트하세요.";
     public byte[] Index => JsonSerializer.SerializeToUtf8Bytes(
         new UpdateIndex(1, "MoaPlay", "win-x64", Version.ToString(), [.. Entries]), UpdatePlan.Json);
     public static string Digest(byte[] b) => Convert.ToHexString(SHA256.HashData(b));
@@ -66,6 +67,7 @@ internal sealed class AuditUpdateServer : HttpMessageHandler
             response.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new
             {
                 tag_name = OverrideTag ?? "v" + Version, draft = Draft, prerelease = Preview, html_url = release.Url,
+                body = Body, published_at = "2026-12-16T02:00:00Z",
                 assets = release.Assets.Select(asset => new
                 {
                     state = "uploaded", name = asset.Name, size = asset.Size, digest = "sha256:" + asset.Sha256,

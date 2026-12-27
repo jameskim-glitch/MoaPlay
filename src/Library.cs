@@ -401,6 +401,8 @@ public sealed class Preferences
     public Dictionary<string, string> GenreNames { get; set; } = new(StringComparer.Ordinal);
     public string Lang { get; set; } = "ja";
     public bool TranslateKorean { get; set; } = true;
+    public RecognitionMode Recognition { get; set; }
+    public TranslationMode Translation { get; set; }
     public bool Vad { get; set; } = true;
     public List<string> Folders { get; set; } = [];
     public bool FolderTag

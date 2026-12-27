@@ -2,6 +2,15 @@ namespace MoaPlay;
 
 public sealed class CaptionTasks(Library db)
 {
+    sealed class TranslationProgress(IProgress<SpeechStatus> ui) : IProgress<SpeechStatus>
+    {
+        public int OriginalCount { get; private set; }
+        public void Report(SpeechStatus current)
+        {
+            OriginalCount = current.Untranslated;
+            ui.Report(current);
+        }
+    }
     CancellationTokenSource? cancel;
     public event Action? Changed;
     public event Action<Movie, string>? Finished;
@@ -94,15 +103,17 @@ public sealed class CaptionTasks(Library db)
                     Report($"{s.Message}   ·   {p}%", p);
                 });
                 Report("한국어 번역을 시작합니다", offset);
+                var track = new TranslationProgress(progress);
                 var translations = await Speech.Run(job with
                 {
                     TranslateLines = rows
-                }, progress, ct);
+                }, track, ct);
                 ct.ThrowIfCancellationRequested();
-                if (translations.Count != rows.Length)
-                    throw new IOException("자막 줄 수가 일치하지 않아 번역 결과를 적용하지 않았습니다.");
+                if (!SameTimes(rows, translations))
+                    throw new IOException("자막 줄 수 또는 표시 시각이 일치하지 않아 번역 결과를 적용하지 않았습니다.");
                 SaveTrack(translations, "한국어 번역", "ko");
                 finalMessage = $"한국어 자막 {rows.Length:N0}줄을 저장했습니다.";
+                if (track.OriginalCount > 0) finalMessage += $" 원문이 남은 {track.OriginalCount:N0}줄을 확인해 주세요.";
             }
         }
         catch (OperationCanceledException) { finalMessage = saved ? "번역을 중지했습니다. 원문 자막은 저장했습니다." : "자막 작업을 중지했습니다."; }
@@ -118,5 +129,8 @@ public sealed class CaptionTasks(Library db)
             Finished?.Invoke(movie, finalMessage);
         }
     }
+    internal static bool SameTimes(IReadOnlyList<Cue> input, IReadOnlyList<Cue> output) =>
+        input.Count == output.Count && input.Zip(output).All(p =>
+            Math.Abs(p.First.Start - p.Second.Start) <= .00051 && Math.Abs(p.First.End - p.Second.End) <= .00051);
 }
 
