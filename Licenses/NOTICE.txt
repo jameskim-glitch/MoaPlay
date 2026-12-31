@@ -1,4 +1,4 @@
-MoaPlay 1.11.0  •  Windows x64
+MoaPlay 1.12.0  •  Windows x64
 Third-party notices, component sources and build information
 
 The audio and video tools, models, fonts, libraries, and runtimes listed here

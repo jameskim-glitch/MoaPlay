@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace MoaPlay;
 
-internal readonly record struct DialogueContext(string Before, string After)
+public readonly record struct DialogueContext(string Before, string After)
 {
     internal static readonly DialogueContext Empty = new("", "");
     internal bool Any => Before.Length > 0 || After.Length > 0;

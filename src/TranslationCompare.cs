@@ -1,14 +1,12 @@
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using static MoaPlay.Ui;
 
 namespace MoaPlay;
 
-// Read-only snapshot. No path, subtitle or model choice is written by a run.
-// Changing the default is a separate, explicit action after a successful run.
-internal sealed class TranslationCompare : FrameWindow
+internal sealed partial class TranslationCompare : FrameWindow
 {
     static readonly int[] Counts = [1, 5, 10, 20, 50, 100];
     static readonly string[] Languages = ["ja", "en", "zh"];
@@ -24,38 +22,37 @@ internal sealed class TranslationCompare : FrameWindow
         new TranslationCompare(owner, db, Example(), 0, "일본어 예문", true).ShowForm();
 
     readonly Library db;
+    internal readonly ReviewDraft? Draft;
     readonly Cue[] original;
     readonly StackPanel controls = Col(), rows = Col();
     readonly Border header = Box(null, Surface, 0);
     readonly ScrollViewer scroll;
     readonly TextBlock status = Txt("", 13, Soft, false, true);
     readonly TextBlock summary = Txt("", 13, Soft, true);
-    readonly Button compare, cancel, copy;
+    readonly Button compare, cancel, copy, save;
     readonly ProgressBar bar;
     internal readonly TextBox First;
     internal readonly ComboBox Count, InputLanguage, Context;
     internal readonly CheckBox Cpu;
     internal readonly Dictionary<TranslationMode, CheckBox> Choices = [];
-    readonly Dictionary<TranslationMode, (TextBlock Info, Button Select, List<TextBlock> Cells)> columns = [];
     internal readonly Dictionary<TranslationMode, List<Cue>> Results = [];
     internal Func<SpeechJob, IProgress<SpeechStatus>, CancellationToken, Task<List<Cue>>> RunSpeech = Speech.Run;
     CancellationTokenSource? active;
-    bool closing;
-    int offset;
-    Cue[] sample = [];
+    bool closing, saved;
+    int[] scope = [];
     string Source => Languages[Math.Max(0, InputLanguage.SelectedIndex)];
     internal bool Busy => active != null;
-
-    internal TranslationCompare(Window owner, Library db, Cue[] original, int start, string title, bool example = false)
-        : base("번역 비교")
+    internal TranslationCompare(Window owner, Library db, Cue[] original, int start, string title, bool example = false,
+        ReviewDraft? draft = null, bool review = false) : base(review ? "번역 검수" : "번역 비교")
     {
         this.db = db;
+        Draft = draft;
         this.original = original;
         Owner = owner;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
-        Width = Math.Min(1190, SystemParameters.WorkArea.Width - 32);
-        Height = Math.Min(772, SystemParameters.WorkArea.Height - 40);
+        Width = Math.Min(draft == null ? 1190 : 1290, SystemParameters.WorkArea.Width - 32);
+        Height = Math.Min(draft == null ? 772 : 835, SystemParameters.WorkArea.Height - 40);
         MinWidth = Math.Min(850, Width);
         MinHeight = Math.Min(540, Height);
 #if AUDIT
@@ -67,19 +64,20 @@ internal sealed class TranslationCompare : FrameWindow
             ShowActivated = false;
         }
 #endif
-        HeaderContent.Put(Head("번역 비교", 15).Space(18));
+        HeaderContent.Put(Head(Title, 15).Space(18));
         Background = Paint(Bg);
-        var body = Stage.Put(GridOf("*", "a a * a a").Space(22, 17, 22, 16));
+        var body = Stage.Put(GridOf("*", "a a * a a").Space(20, 13, 20, 14));
         body.Put(controls);
-        var top = controls.Put(GridOf("* a"));
-        top.Put(Row(Head(title, 19), Txt($"{original.Length:N0}줄", 14, Green, true).Space(10)));
+        var top = controls.Put(GridOf("* a a"));
+        top.Put(Head(title, 18).Hint(title).Space(0, 0, 14));
+        top.Put(Txt($"{original.Length:N0}줄", 14, Green, true).Space(0, 0, 16), 1);
         top.Put(Btn("자막 모델 관리", () =>
         {
             CaptionModelDialog.Show(this, true);
             RefreshModels(true);
             Preview();
-        }, "active", null, 33), 1);
-        var form = controls.Put(GridOf("* * * 1.24* a").Space(0, 9));
+        }, "active", null, 33), 2);
+        var form = controls.Put(GridOf(draft == null ? "* * * 1.24* a" : "1.36* * a a 1.28* a").Space(0, 9));
         InputLanguage = Combo(["일본어", "영어", "중국어"], example ? 0 : Array.IndexOf(Languages, db.Settings.Lang));
         InputLanguage.IsEnabled = !example;
         First = Input((start + 1).ToString(CultureInfo.InvariantCulture));
@@ -87,47 +85,71 @@ internal sealed class TranslationCompare : FrameWindow
         Count = Combo(Counts.Select(n => n + "줄").ToArray(), example ? 1 : 2);
         Context = Combo(CaptionModels.Ranges, db.Settings.ContextRadius);
         Cpu = Check("CPU만 사용", db.Settings.Cpu);
-        form.Put(Field("원본 언어", InputLanguage).Space(0, 0, 12));
-        form.Put(Field("시작 줄 번호", First).Space(0, 0, 12), 1);
-        form.Put(Field("비교할 분량", Count).Space(0, 0, 12), 2);
-        form.Put(Field("앞뒤 대사  ·  ANIS / Hy-MT3", Context).Space(0, 0, 14), 3);
-        form.Put(Cpu.Space(0, 24, 0, 0), 4);
-        var list = controls.Put(new WrapPanel().Space(0, 16));
+        int col = 0;
+        if (draft != null)
+        {
+            Filter = Combo(FilterLabels(), review ? Suspicious : Range);
+            form.Put(Field("검수 범위", Filter).Space(0, 0, 10), col++);
+            First.Width = 77;
+            Count.Width = 96;
+        }
+        form.Put(Field("원본 언어", InputLanguage).Space(0, 0, 10), col++);
+        startField = form.Put(Field("시작 줄", First).Space(0, 0, 10), col++);
+        countField = form.Put(Field("분량", Count).Space(0, 0, 10), col++);
+        form.Put(Field("앞뒤 대사  ·  ANIS / Hy-MT3", Context).Space(0, 0, 12), col++);
+        form.Put(Cpu.Space(0, 24), col);
+        var list = controls.Put(new WrapPanel().Space(0, 13));
         foreach (var mode in CaptionModels.CompareModes)
         {
-            var item = list.Put(Check(CaptionModels.Name(mode), false).Space(0, 0, 21, 5));
+            var item = list.Put(Check(CaptionModels.Name(mode), false).Space(0, 0, 18, 5));
             Choices.Add(mode, item);
             item.Click += (_, _) => Preview();
         }
-        controls.Put(summary.Space(0, 7, 0, 11));
+        if (draft != null) BuildReviewBar();
+        else controls.Put(summary.Space(0, 6, 0, 10));
         body.Put(header, 0, 1);
         scroll = body.Put(Scroll(rows), 0, 2);
         scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         scroll.ScrollChanged += (_, _) => header.Margin = new(0, 0, Math.Max(0, scroll.ActualWidth - scroll.ViewportWidth), 0);
         bar = body.Put(new ProgressBar { Minimum = 0, Maximum = 1, Height = 3, BorderThickness = new(0),
-            Foreground = Paint(Green), Background = Paint(Line) }.Space(0, 12, 0, 13), 0, 3);
-        var actions = body.Put(GridOf("* a a a a"), 0, 4);
-        actions.Put(status.Space(0, 0, 10));
-        copy = actions.Put(Btn("결과 복사", CopyResults).Space(8), 1);
-        cancel = actions.Put(Btn("비교 중지", () => active?.Cancel(), "danger").Space(8), 2);
-        actions.Put(Btn("닫기", Close).Space(8), 3);
-        compare = actions.Put(Btn("비교 시작", async () => await Compare(), "primary", 113).Space(8), 4);
+            Foreground = Paint(Green), Background = Paint(Line) }.Space(0, 10, 0, 10), 0, 3);
+        var actions = body.Put(GridOf("* a a a a a"), 0, 4);
+        actions.Put(status.Space(0, 0, 8));
+        status.MaxHeight = 55;
+        copy = actions.Put(Btn("결과 복사", CopyResults).Space(6), 1);
+        cancel = actions.Put(Btn("비교 중지", () => active?.Cancel(), "danger").Space(6), 2);
+        actions.Put(Btn("닫기", Close).Space(6), 3);
+        compare = actions.Put(Btn("비교 시작", async () => await Compare(), "primary").Space(6), 4);
+        save = actions.Put(Btn("새 자막 저장 및 적용", SaveReview, "active").Space(6), 5);
+        save.ShowIf(draft != null);
         InputLanguage.SelectionChanged += (_, _) => { RefreshModels(false); Preview(); };
-        foreach (var choice in new[] { Count, Context }) choice.SelectionChanged += (_, _) => Preview();
-        First.TextChanged += (_, _) => Preview();
+        Context.SelectionChanged += (_, _) => Preview();
+        Count.SelectionChanged += (_, _) => Preview(true);
+        First.TextChanged += (_, _) => Preview(true);
+        if (Filter != null) Filter.SelectionChanged += (_, _) => { if (!changingFilter) Preview(true); };
         Cpu.Click += (_, _) => Preview();
         Closing += (_, e) =>
         {
-            if (active == null) return;
-            closing = e.Cancel = true;
-            active.Cancel();
+            if (active != null)
+            {
+                closing = e.Cancel = true;
+                active.Cancel();
+            }
+            else if (!saved && Draft is { Count: > 0 } && !Dispatcher.HasShutdownStarted)
+                e.Cancel = !Sheet.Confirm(this, "번역 선택을 버릴까요?",
+                    $"선택한 {Draft.Count:N0}줄이 저장되지 않았습니다. 닫으면 이번 검수에서 고른 번역이 사라집니다.", "저장 안 하고 닫기", true);
         };
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape && !HasPrompt && !e.Handled) { e.Handled = true; Close(); }
+            if (HasPrompt || e.Handled) return;
+            if (e.Key == Key.Escape) { e.Handled = true; Close(); }
+            if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control && save.IsEnabled && Draft != null)
+            { e.Handled = true; SaveReview(); }
         };
         RefreshModels(true);
-        Preview();
+        if (draft != null)
+            flaggedTargets.UnionWith(Enumerable.Range(0, original.Length).Where(i => draft.Issues[i] != 0));
+        Preview(true);
     }
 
     void RefreshModels(bool select)
@@ -142,170 +164,36 @@ internal sealed class TranslationCompare : FrameWindow
             if (select || !enabled || !choice.IsEnabled) choice.IsChecked = enabled;
             choice.IsEnabled = enabled;
         }
+        if (Draft != null && Filter?.SelectedIndex != Range && (select || !Choices.Values.Any(c => c.IsChecked == true)))
+        {
+            // Prefer a different installed model, without changing app defaults.
+            TranslationMode[] priority = [TranslationMode.Anis, TranslationMode.Hy7, TranslationMode.Context, TranslationMode.Dialogue];
+            var options = priority.Where(m => Choices[m].IsEnabled).ToArray();
+            var alt = options.FirstOrDefault(m => !Draft.Label.Contains(CaptionModels.Name(m)), options.FirstOrDefault());
+            foreach (var (mode, choice) in Choices) choice.IsChecked = choice.IsEnabled && mode == alt;
+        }
     }
 
     void SetStatus(string message, bool error = false)
     {
         status.Text = message;
+        status.ToolTip = message;
         status.Foreground = Paint(error ? Amber : Soft);
     }
 
-    void Buttons()
+    void SaveReview()
     {
-        controls.IsEnabled = !Busy;
-        cancel.ShowIf(Busy);
-        compare.ShowIf(!Busy);
-        copy.ShowIf(!Busy && Results.Count > 0);
-        compare.IsEnabled = sample.Length > 0 && columns.Count > 0;
-        foreach (var (mode, column) in columns)
-        {
-            column.Select.ShowIf(!Busy && Results.ContainsKey(mode));
-            bool current = mode == db.Settings.Translation && (!CaptionModels.Surround(mode) ||
-                db.Settings.ContextRadius == Context.SelectedIndex);
-            column.Select.Content = current ? "기본 모델 ✓" : "기본으로 지정";
-            column.Select.IsEnabled = !current;
-        }
-    }
-
-    void Preview()
-    {
-        if (Busy) return;
-        Results.Clear();
-        columns.Clear();
-        rows.Children.Clear();
-        header.Child = null;
-        scroll.ScrollToTop();
-        bar.Value = 0;
-        summary.Text = "";
-        sample = [];
-        if (!int.TryParse(First.Text.Trim(), out int number) || number < 1 || number > original.Length)
-        {
-            SetStatus($"시작 줄은 1부터 {original.Length:N0}까지 입력하세요.", true);
-            Buttons();
-            return;
-        }
-        offset = number - 1;
-        sample = original.Skip(offset).Take(Counts[Math.Max(0, Count.SelectedIndex)]).ToArray();
-        var modes = Choices.Where(p => p.Value.IsChecked == true && p.Value.IsEnabled).Select(p => p.Key).ToArray();
-        summary.Text = $"{number:N0}–{offset + sample.Length:N0}줄   ·   {sample[0].StartLabel}  →  {sample[^1].EndLabel}     /     모델 {modes.Length}개";
-        if (modes.Length == 0) SetStatus("비교할 모델을 선택하세요. 자막 모델 관리에서 파일을 연결할 수 있습니다.", true);
-        else SetStatus("한 번에 한 모델씩 이 PC에서 번역합니다. 비교해도 기존 자막은 그대로 유지됩니다.");
-        string grid = "1.16* " + string.Join(" ", modes.Select(_ => "*"));
-        var headings = GridOf(grid);
-        header.Child = headings;
-        headings.Put(Col(Txt("원문", 14, White, true), Txt("시작 시각 · 대사", 12.5, Soft).Space(0, 5)).Space(12, 12, 10, 12));
-        int i = 1;
-        foreach (var mode in modes)
-        {
-            var top = headings.Put(Col().Space(9, 12, 8, 12), i++);
-            top.Put(Txt(CaptionModels.Name(mode), 14, Green, true).Hint(CaptionModels.Name(mode)));
-            var info = top.Put(Txt(mode == TranslationMode.Dialogue ? "이어진 문장" : CaptionModels.Ranges[Context.SelectedIndex], 12.5, Soft).Space(0, 5));
-            var select = top.Put(Btn("", () => Use(mode), "active", null, 29).Space(0, 8));
-            select.HorizontalAlignment = HorizontalAlignment.Left;
-            columns.Add(mode, (info, select, []));
-        }
-        int n = 0;
-        foreach (var cue in sample)
-        {
-            var row = GridOf(grid);
-            row.MinHeight = 69;
-            rows.Put(Box(row, n % 2 == 0 ? Card : Bar, 0));
-            var source = row.Put(Col().Space(12, 11, 10, 12));
-            source.Put(Txt($"{number + n:N0}    {cue.StartLabel}", 12, Dim, true).Hint(cue.Range));
-            source.Put(Txt(cue.Text, 14, White, false, true).Space(0, 5)).LineHeight = 21;
-            int c = 1;
-            foreach (var mode in modes)
-            {
-                var cell = row.Put(Txt("—", 14, Dim, false, true).Space(9, 12, 11, 12), c++);
-                cell.LineHeight = 21;
-                columns[mode].Cells.Add(cell);
-            }
-            n++;
-        }
-        Buttons();
-    }
-
-    internal async Task Compare()
-    {
-        if (Busy) return;
-        Preview();
-        if (sample.Length == 0 || columns.Count == 0) return;
-        using var operation = new CancellationTokenSource();
-        active = operation;
-        Buttons();
-        var ct = operation.Token;
-        var input = sample;
-        int index = 0;
+        if (Busy || saved || Draft is not { Count: > 0 } || Owner is not Viewer viewer) return;
         try
         {
-            int radius = Context.SelectedIndex;
-            foreach (var (mode, column) in columns)
-            {
-                ct.ThrowIfCancellationRequested();
-                int slot = index++;
-                string name = CaptionModels.Name(mode);
-                string prefix = $"{index}/{columns.Count}   ·   {name}";
-                var clock = Stopwatch.StartNew();
-                var progress = new Progress<SpeechStatus>(p =>
-                {
-                    if (active != operation || ct.IsCancellationRequested || slot != index - 1) return;
-                    bar.Value = (slot + Math.Clamp(p.Percent / 100d, 0, 1)) / columns.Count;
-                    SetStatus(prefix + "   ·   " + p.Message);
-                });
-                column.Info.Text = "번역 중…";
-                SetStatus(prefix + "   ·   준비 중");
-                try
-                {
-                    var job = new SpeechJob("", Source, Cpu.IsChecked == true, TranslateLines: input,
-                        Translation: mode, ContextRadius: radius, LinkedFile: db.ResolveTranslation(mode),
-                        Leading: original.Skip(Math.Max(0, offset - radius)).Take(Math.Min(offset, radius)).ToArray(),
-                        Trailing: original.Skip(offset + input.Length).Take(radius).ToArray());
-                    var output = await Task.Run(() => RunSpeech(job, progress, ct), ct);
-                    ct.ThrowIfCancellationRequested();
-                    if (!CaptionTasks.SameTimes(input, output))
-                        throw new InvalidDataException("자막 줄 수나 표시 시각이 달라 결과를 제외했습니다.");
-                    Results[mode] = output;
-                    int kept = 0;
-                    for (int i = 0; i < input.Length; i++)
-                    {
-                        bool unchanged = CaptionTranslation.Needs(input[i].Text) &&
-                            CaptionTranslation.Clean(output[i].Text) == CaptionTranslation.Clean(input[i].Text);
-                        if (unchanged) kept++;
-                        var cell = column.Cells[i];
-                        cell.Text = output[i].Text;
-                        cell.Foreground = Paint(unchanged ? Amber : White);
-                        cell.ToolTip = unchanged ? "번역되지 않아 원문을 표시합니다." : null;
-                    }
-                    column.Info.Text = $"{clock.Elapsed.TotalSeconds:0.0}초" + (kept > 0 ? $" · 원문 {kept}줄" : " · 완료");
-                    if (kept > 0) column.Info.Foreground = Paint(Amber);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex)
-                {
-                    column.Info.Text = "번역 실패";
-                    column.Info.Foreground = Paint(Amber);
-                    column.Cells[0].Text = ex is InvalidDataException or IOException ? ex.Message :
-                        "모델 파일이나 메모리를 확인하고 다시 시도하세요.";
-                    column.Cells[0].Foreground = Paint(Amber);
-                }
-                bar.Value = (slot + 1d) / columns.Count;
-            }
-            int failures = columns.Count - Results.Count;
-            SetStatus(failures == 0 ? "비교 완료   ·   기본으로 지정하면 다음 자동 자막과 일괄 번역에 적용됩니다." :
-                $"모델 {Results.Count}개 완료, {failures}개 실패   ·   각 열의 안내를 확인하세요.", failures > 0);
+            Draft.Save(db, viewer.Movie);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            foreach (var (key, column) in columns)
-                if (!Results.ContainsKey(key) && column.Info.Text != "번역 실패") column.Info.Text = "중지됨";
-            SetStatus("비교를 중지했습니다. 완료된 결과는 이 창에 남습니다.");
-        }
-        finally
-        {
-            active = null;
-            Buttons();
-            if (closing) Close();
-        }
+        catch (Exception ex) { SetStatus(ex.Message, true); return; }
+        saved = true;
+        Stage.IsEnabled = false;
+        // Finish after any nested 'discard changes' prompt has unwound.
+        // Closing the same WPF window twice inside OnClosing is not allowed.
+        Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(AcceptForm));
     }
 
     internal void Use(TranslationMode mode)
@@ -336,12 +224,19 @@ internal sealed class TranslationCompare : FrameWindow
             string text = s.ReplaceLineEndings(" ").Replace('\t', ' ').Trim();
             return text.Length > 0 && "=+-@".Contains(text[0]) ? "'" + text : text;
         }
-        var lines = new List<string> { "줄\t시작\t종료\t원문\t" + string.Join('\t', Results.Keys.Select(CaptionModels.Name)) };
-        for (int i = 0; i < sample.Length; i++)
+        var lines = new List<string>();
+        var headers = new List<string> { "줄", "시작", "종료", "원문" };
+        if (Draft != null) headers.AddRange(["확인 이유", "기존 번역", "최종 번역"]);
+        var modes = columns.Where(p => scope.Any(p.Value.Values.ContainsKey)).Select(p => p.Key).ToArray();
+        headers.AddRange(modes.Select(CaptionModels.Name));
+        lines.Add(string.Join('\t', headers));
+        foreach (int i in scope)
         {
-            var cue = sample[i];
-            lines.Add($"{offset + i + 1}\t{cue.StartLabel}\t{cue.EndLabel}\t{Plain(cue.Text)}\t" +
-                string.Join('\t', Results.Values.Select(r => Plain(r[i].Text))));
+            var cue = original[i];
+            var fields = new List<string> { (i + 1).ToString(), cue.StartLabel, cue.EndLabel, Plain(cue.Text) };
+            if (Draft != null) fields.AddRange([SubtitleChecks.Describe(Draft.Issues[i]), Plain(Draft.Current[i].Text), Plain(Draft.Final(i))]);
+            fields.AddRange(modes.Select(m => Plain(columns[m].Values.GetValueOrDefault(i)?.Text ?? "")));
+            lines.Add(string.Join('\t', fields));
         }
         return string.Join(Environment.NewLine, lines);
     }

@@ -168,11 +168,13 @@ public sealed partial class Library
 
     // Link the new track and advance the checkpoint in the same SQLite commit.
     // A failed save cannot change the in-memory selection or its playback offset.
-    internal void CommitCaption(Movie movie, string label, string file, string? original, bool apply, CaptionTicket? ticket, CaptionRequest? next)
+    internal void CommitCaption(Movie movie, string label, string file, string? original, bool apply, CaptionTicket? ticket, CaptionRequest? next,
+        bool preserveDelay = false)
     {
         var copy = movie.Copy();
         copy.Tracks = [.. movie.Tracks];
         copy.Attach(label, file, original);
+        if (preserveDelay) copy.SubDelay = movie.SubDelay;
         if (!apply)
         {
             copy.Subtitle = movie.Subtitle;

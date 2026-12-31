@@ -10,10 +10,10 @@ internal static class ReleaseNotes
 {
     // Kept with the executable so the installed version can be read offline.
     internal const string Current = """
-        - ANIS GeTrans 0.2와 Hy-MT3 7B를 지원합니다. 자막 모델 관리에서 직접 받은 GGUF 파일을 연결하세요.
-        - ANIS와 Hy-MT3는 앞뒤 대사를 각각 1줄 또는 2줄까지 참고합니다. 한 줄씩 번역할 수도 있습니다.
-        - 자막 작업실의 번역 비교에서 같은 구간을 최대 100줄까지 나란히 보고 기본 모델을 지정하세요.
-        - 설정의 예문 비교로 영상 없이 시험할 수 있습니다. 새 모델 파일은 배포본에 포함되지 않습니다.
+        - 자막 작업실의 번역 검수에서 원문이 남거나 숫자가 다르고 표현이 반복되는 줄을 찾아보세요.
+        - 검수 범위에서 체크한 줄만 다른 모델로 다시 번역합니다. 멀리 떨어진 대사는 각 장면의 앞뒤 원문을 참고합니다.
+        - 비교표에서 줄마다 원하는 번역을 고르세요. 모델을 추가해도 이 창에서 받은 결과와 선택은 유지됩니다.
+        - 새 자막 저장 및 적용을 누르면 고른 대사만 바뀐 검수본이 생깁니다. 원문과 기존 번역, 자막 시각과 싱크를 보존합니다.
         """;
     internal sealed record Line(string Text, bool Header = false, bool Bullet = false);
     static readonly Regex Hidden = new(@"<!--[\s\S]*?-->|<[^<>\n]+>|[\p{Cc}\p{Cf}-[\n]]", RegexOptions.NonBacktracking);

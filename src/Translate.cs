@@ -43,7 +43,7 @@ public static class Translate
 
     public static async Task<List<Cue>> Korean(IReadOnlyList<Cue> input, string lang, bool cpu, Action<SpeechStatus> progress,
         CancellationToken ct, TranslationMode mode = TranslationMode.Dialogue, int contextRadius = 2,
-        string? linkedFile = null, Cue[]? leading = null, Cue[]? trailing = null)
+        string? linkedFile = null, Cue[]? leading = null, Cue[]? trailing = null, DialogueContext[]? selectedContext = null)
     {
         if (input.Count == 0)
             throw new InvalidDataException("번역할 대사가 없습니다.");
@@ -92,13 +92,18 @@ public static class Translate
             }
             return Output(buffer.ToString());
         }
-        return await Lines(input, lang, mode, Infer, progress, ct, contextRadius, leading, trailing);
+        return await Lines(input, lang, mode, Infer, progress, ct, contextRadius, leading, trailing, selectedContext);
     }
 
     internal static async Task<List<Cue>> Lines(IReadOnlyList<Cue> input, string lang, TranslationMode mode,
         Func<string, DialogueContext, bool, Task<string>> infer, Action<SpeechStatus> progress, CancellationToken ct,
-        int contextRadius = 2, Cue[]? leading = null, Cue[]? trailing = null)
+        int contextRadius = 2, Cue[]? leading = null, Cue[]? trailing = null, DialogueContext[]? selectedContext = null)
     {
+        // A selection can contain unrelated lines from different scenes. Only
+        // their actual neighbours in the full original may enter the prompt.
+        if (selectedContext != null && (selectedContext.Length != input.Count ||
+            selectedContext.Any(c => c.Before == null || c.After == null || c.Before.Length > 201 || c.After.Length > 201)))
+            throw new InvalidDataException("선택한 자막과 앞뒤 대사 정보가 일치하지 않습니다.");
         var memo = new Dictionary<(string Text, DialogueContext Context), (string Output, bool Original)>();
         var result = new List<Cue>(input.Count);
         int flags = 0;
@@ -139,7 +144,7 @@ public static class Translate
                 Add(row, row.Text);
                 continue;
             }
-            if (mode == TranslationMode.Dialogue && i + 1 < input.Count && Adjacent(row, input[i + 1], .9))
+            if (selectedContext == null && mode == TranslationMode.Dialogue && i + 1 < input.Count && Adjacent(row, input[i + 1], .9))
             {
                 var next = input[i + 1];
                 string other = Clean(next.Text);
@@ -155,8 +160,8 @@ public static class Translate
                     }
                 }
             }
-            var around = context ? Surrounding(input, i, contextRadius, leading, trailing) : DialogueContext.Empty;
-            string last = around.Before.Length > 0 && i > 0 ? Clean(result[^1].Text) : "";
+            var around = context ? selectedContext?[i] ?? Surrounding(input, i, contextRadius, leading, trailing) : DialogueContext.Empty;
+            string last = selectedContext == null && around.Before.Length > 0 && i > 0 ? Clean(result[^1].Text) : "";
 
             // Preserve two-speaker cues without turning normal SRT line wrapping
             // into separate utterances. Never re-time or coalesce source cues.

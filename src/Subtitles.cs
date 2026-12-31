@@ -111,7 +111,7 @@ public static class Subs
 public sealed record SpeechJob(string FilePath, string Language, bool Cpu, double Offset = 0, double Length = 0, bool Detect = true,
     Cue[]? TranslateLines = null, int Audio = 0, RecognitionMode Recognition = RecognitionMode.Fast,
     TranslationMode Translation = TranslationMode.Dialogue, int ContextRadius = 2, string? LinkedFile = null,
-    Cue[]? Leading = null, Cue[]? Trailing = null);
+    Cue[]? Leading = null, Cue[]? Trailing = null, DialogueContext[]? SelectedContext = null);
 public sealed record SpeechStatus(int Percent, string Message, int Count = 0, bool Failed = false, int Untranslated = 0);
 
 public static class Speech
@@ -325,7 +325,7 @@ public static class Speech
             var job = JsonSerializer.Deserialize<SpeechJob>(File.ReadAllText(JsonFile(id, "job")), JsonOptions)!;
             var result = job.TranslateLines is { Length: > 0 } rows ?
                 await Translate.Korean(rows, job.Language, job.Cpu, s => PublishStatus(id, s), CancellationToken.None, job.Translation,
-                    job.ContextRadius, job.LinkedFile, job.Leading, job.Trailing) :
+                    job.ContextRadius, job.LinkedFile, job.Leading, job.Trailing, job.SelectedContext) :
                 await Recognize(job, s => PublishStatus(id, s), CancellationToken.None);
             Subs.Export(Path.Combine(JobFolder(id), "result.srt"), result);
             return 0;

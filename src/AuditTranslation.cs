@@ -181,6 +181,7 @@ public static partial class UiAudit
             if (j.Translation == TranslationMode.Anis) return [new(8, 9, "오류")];
             return j.TranslateLines!.Select(c => c with { Text = "예문입니다." }).ToList();
         };
+        compare.Cpu.IsChecked = true;
         compare.First.Text = "0";
         await compare.Compare();
         Check(calls.Count == 0, "invalid start number blocked");
@@ -195,7 +196,9 @@ public static partial class UiAudit
             compare.Table().Contains("예문입니다."), "failure or mismatched subtitle times isolated to affected column");
         compare.First.Text = "1";
         compare.Count.SelectedIndex = 1;
-        Check(compare.Results.Count == 0, "changing selection clears stale results");
+        Check(compare.Results.Count == 0, "partial cache is not a completed selection");
+        // Live runs cannot use any of the synthetic results.
+        compare.Cpu.IsChecked = false;
         compare.RunSpeech = run;
         await compare.Compare();
         foreach (var (mode, choiceBox) in compare.Choices.Where(kv => kv.Value.IsEnabled))
@@ -216,6 +219,7 @@ public static partial class UiAudit
         compare.Height = 550;
         await Task.Delay(125);
         Snap(compare, "translation-small");
+        compare.Cpu.IsChecked = true;
         compare.RunSpeech = async (j, p, ct) => { await Task.Delay(60000, ct); return []; };
         var pending = compare.Compare();
         await Task.Delay(135);
