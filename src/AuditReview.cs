@@ -190,6 +190,8 @@ public static partial class UiAudit
         Check(jobs.Count == (first == second ? 1 : 2) && jobs[^1].Translation == second &&
             w.Results[first][0].Text == firstPick && w.Results[second].Count == 3, "adding a model only runs uncached translations");
         Log(CaptionModels.Name(second) + " " + string.Join(" / ", w.Results[second].Select(c => c.Text)));
+        Check(Children<TextBlock>(w).Count(t => t.IsVisible && t.Text.Contains("줄/분")) >= jobs.Count,
+            "adding an alternate keeps the prior model's measured throughput");
         var secondPick = w.Results[second][1].Text;
         Press(Offer(4, CaptionModels.Name(second)));
         Check(draft.Count == 2 && draft.Final(3) == secondPick && draft.Final(6) == current[6].Text && w.Table().Contains("확인 이유"),

@@ -111,8 +111,12 @@ public static class Subs
 public sealed record SpeechJob(string FilePath, string Language, bool Cpu, double Offset = 0, double Length = 0, bool Detect = true,
     Cue[]? TranslateLines = null, int Audio = 0, RecognitionMode Recognition = RecognitionMode.Fast,
     TranslationMode Translation = TranslationMode.Dialogue, int ContextRadius = 2, string? LinkedFile = null,
-    Cue[]? Leading = null, Cue[]? Trailing = null, DialogueContext[]? SelectedContext = null);
-public sealed record SpeechStatus(int Percent, string Message, int Count = 0, bool Failed = false, int Untranslated = 0);
+    Cue[]? Leading = null, Cue[]? Trailing = null, DialogueContext[]? SelectedContext = null)
+{
+    [System.Text.Json.Serialization.JsonInclude] internal ResumePoint? Resume { get; init; }
+    [System.Text.Json.Serialization.JsonInclude] internal string? RunGate { get; init; }
+}
+public sealed record SpeechStatus(int Percent, string Message, int Count = 0, bool Failed = false, int Untranslated = 0, int Saved = 0);
 
 public static class Speech
 {
@@ -140,7 +144,7 @@ public static class Speech
         }
         return 0;
     }
-    public static async Task<List<Cue>> Recognize(SpeechJob job, Action<SpeechStatus> progress, CancellationToken ct)
+    public static async Task<List<Cue>> Recognize(SpeechJob job, Action<SpeechStatus> progress, CancellationToken ct, Action? ready = null)
     {
         if (!File.Exists(job.FilePath) || !Scanner.Video(job.FilePath))
             throw new IOException("영상 파일을 찾을 수 없습니다.");
@@ -166,6 +170,7 @@ public static class Speech
             builder.WithLanguageDetection();
         else
             builder.WithLanguage(job.Language);
+        if (ready != null) builder.WithProgressHandler(_ => ready());
         using var processor = builder.Build();
         using var vadFactory = job.Detect && File.Exists(Paths.Vad) ? WhisperVadFactory.FromPath(Path.GetFileName(Paths.Vad), new WhisperFactoryOptions { UseGpu = false }) : null;
         using var vad = vadFactory?.CreateBuilder().WithThreads(2).WithUseGpu(false).WithThreshold(.36f)
@@ -193,6 +198,7 @@ public static class Speech
             Report(0);
             while (true)
             {
+                ready?.Invoke();
                 int n = pending;
                 while (n < buffer.Length)
                 {
@@ -246,6 +252,7 @@ public static class Speech
                 foreach (var (a, b) in windows)
                 {
                     ct.ThrowIfCancellationRequested();
+                    ready?.Invoke();
                     if (a >= stop - .001)
                         break;
                     int start = Math.Max(0, (int)Math.Round(a * Rate)), end = Math.Min(data.Length, (int)Math.Round(Math.Min(stop, b) * Rate));
@@ -255,6 +262,7 @@ public static class Speech
                     ReadOnlyMemory<float> piece = data.AsMemory(start, end - start);
                     await foreach (var s in processor.ProcessAsync(piece, ct))
                     {
+                        ready?.Invoke();
                         string text = s.Text.Trim();
                         if (text.Length == 0 || text is "[BLANK_AUDIO]" or "[MUSIC]" or "[Music]" ||
                             s.NoSpeechProbability >= .75 && s.Probability < .48)
@@ -323,10 +331,28 @@ public static class Speech
             // Each model runs in its own process. Only this child changes the current directory.
             Directory.SetCurrentDirectory(Paths.Tools);
             var job = JsonSerializer.Deserialize<SpeechJob>(File.ReadAllText(JsonFile(id, "job")), JsonOptions)!;
+            using var gate = CaptionGate.Open(job.RunGate);
+            Action? ready = gate == null ? null : gate.Wait;
+            ready?.Invoke();
+            using var journal = job.Resume != null && job.TranslateLines != null
+                ? new TranslationJournal(job.Resume, job.TranslateLines) : null;
+            // The parent polls at 300 ms. Avoid a file rename for every cached
+            // or untranslated line while retaining final and checkpoint reports.
+            long lastTick = -1;
+            int lastSaved = -1;
+            void Report(SpeechStatus status)
+            {
+                long now = Environment.TickCount64;
+                if (status.Percent < 100 && lastSaved == status.Saved && now - lastTick < 100) return;
+                lastTick = now;
+                lastSaved = status.Saved;
+                PublishStatus(id, status);
+            }
             var result = job.TranslateLines is { Length: > 0 } rows ?
-                await Translate.Korean(rows, job.Language, job.Cpu, s => PublishStatus(id, s), CancellationToken.None, job.Translation,
-                    job.ContextRadius, job.LinkedFile, job.Leading, job.Trailing, job.SelectedContext) :
-                await Recognize(job, s => PublishStatus(id, s), CancellationToken.None);
+                await Translate.Korean(rows, job.Language, job.Cpu, Report, CancellationToken.None, job.Translation,
+                    job.ContextRadius, job.LinkedFile, job.Leading, job.Trailing, job.SelectedContext, journal, ready) :
+                await Recognize(job, Report, CancellationToken.None, ready);
+            ready?.Invoke();
             Subs.Export(Path.Combine(JobFolder(id), "result.srt"), result);
             return 0;
         }

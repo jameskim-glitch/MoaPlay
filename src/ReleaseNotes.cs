@@ -10,10 +10,10 @@ internal static class ReleaseNotes
 {
     // Kept with the executable so the installed version can be read offline.
     internal const string Current = """
-        - 자막 작업실의 번역 검수에서 원문이 남거나 숫자가 다르고 표현이 반복되는 줄을 찾아보세요.
-        - 검수 범위에서 체크한 줄만 다른 모델로 다시 번역합니다. 멀리 떨어진 대사는 각 장면의 앞뒤 원문을 참고합니다.
-        - 비교표에서 줄마다 원하는 번역을 고르세요. 모델을 추가해도 이 창에서 받은 결과와 선택은 유지됩니다.
-        - 새 자막 저장 및 적용을 누르면 고른 대사만 바뀐 검수본이 생깁니다. 원문과 기존 번역, 자막 시각과 싱크를 보존합니다.
+        - 자동·일괄 번역은 50줄마다 저장합니다. 작업 목록에서 현재 영상을 일시정지하거나, 앱을 다시 열어 이어서 시작하세요. 처리 속도와 현재 단계의 남은 시간도 표시합니다.
+        - 개인 번역 사전으로 호칭과 말투를 정하세요. 번역 검수에서 여러 모델의 결과를 자동 선택하고, 직접 고른 줄은 유지하며 되돌릴 수 있습니다.
+        - 재생바 주변 장면을 미리 읽습니다. 대사 검색, 말소리 기반 자막 싱크 보정, 음량 평준화와 장면 전환별 자동 챕터를 추가했습니다.
+        - 배우·태그·별점으로 스마트 재생목록을 만들고 연속 재생하세요. 중복 검사는 파일이 같은 영상과 장면이 비슷한 영상을 나눠 보여 줍니다.
         """;
     internal sealed record Line(string Text, bool Header = false, bool Bullet = false);
     static readonly Regex Hidden = new(@"<!--[\s\S]*?-->|<[^<>\n]+>|[\p{Cc}\p{Cf}-[\n]]", RegexOptions.NonBacktracking);

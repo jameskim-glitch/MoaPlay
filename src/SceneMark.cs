@@ -27,6 +27,7 @@ public sealed partial class Movie
     [JsonIgnore] internal SceneMark[] Scenes => Bookmarks ?? Array.Empty<SceneMark>();
     internal void CheckScenes()
     {
+        CheckChapters();
         if (Scenes.Any(m => m is null || !m.Valid))
             throw new InvalidDataException("북마크의 이름이나 시각을 확인해 주세요.");
         var data = Scenes;

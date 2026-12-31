@@ -133,6 +133,8 @@ public static class Ui
     static readonly Dictionary<string, string> icons = new()
     {
         ["play"] = "M7,4 L20,12 7,20 Z",
+        ["playlist"] = "M3,5 H20 M3,10 H14 M3,15 H10 M14,14 L21,18 L14,22 Z",
+        ["copies"] = "M8,8 H21 V21 H8 Z M4,16 H3 V3 H16 V4",
         ["pause"] = "M7,5 H10 V19 H7 Z M14,5 H17 V19 H14 Z",
         ["library"] = "M3,6 Q3,4 5,4 H19 Q21,4 21,6 V18 Q21,20 19,20 H5 Q3,20 3,18 Z M10,9 L15,12 10,15 Z",
         ["grid"] = "M3,3 H10 V10 H3 Z M14,3 H21 V10 H14 Z M3,14 H10 V21 H3 Z M14,14 H21 V21 H14 Z",

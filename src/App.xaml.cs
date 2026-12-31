@@ -62,6 +62,26 @@ public partial class App : Application
                 UiAudit.ReviewRun(this);
                 return;
             }
+            if (e.Args.Contains("--librarytools-check"))
+            {
+                UiAudit.LibraryToolsRun(this);
+                return;
+            }
+            if (e.Args.Contains("--playtools-check"))
+            {
+                UiAudit.PlayToolsRun(this);
+                return;
+            }
+            if (e.Args.Contains("--terms-check"))
+            {
+                UiAudit.TermsRun(this);
+                return;
+            }
+            if (e.Args.Contains("--resume-check"))
+            {
+                UiAudit.ResumeRun(this);
+                return;
+            }
             if (e.Args.Contains("--batch-check"))
             {
                 UiAudit.BatchRun(this);

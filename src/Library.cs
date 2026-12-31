@@ -58,7 +58,7 @@ public static class Paths
     }
 }
 
-public sealed record SubtitleTrack(string Label, string File, string? SourceFile = null);
+public sealed record SubtitleTrack(string Label, string File, string? SourceFile = null, string? GlossaryPair = null);
 public sealed partial class Movie
 {
     public string Key { get; set; } = Guid.NewGuid().ToString("N");
@@ -134,15 +134,22 @@ public sealed partial class Movie
     }
     public string Subtitle { get; set; } = "";
     public List<SubtitleTrack> Tracks { get; set; } = [];
+    internal bool SameSubtitleTiming(string path, string? original)
+    {
+        if (Subtitle.Length == 0) return false;
+        var current = Tracks.FirstOrDefault(t => t.File == Subtitle)?.SourceFile ?? Subtitle;
+        return string.Equals(current, original ?? path, StringComparison.OrdinalIgnoreCase);
+    }
     public void Attach(string label, string path, string? original = null)
     {
+        double delay = original != null && SameSubtitleTiming(path, original) ? SubDelay : 0;
         if (Subtitle != "" && Tracks.All(t => t.File != Subtitle))
             Tracks.Add(new("기존 자막", Subtitle));
         Tracks.RemoveAll(t => t.File == path);
         Tracks.Add(new(label, path, original));
         Subtitle = path;
         SubHidden = false;
-        SubDelay = 0;
+        SubDelay = delay;
     }
     public bool SubHidden
     {
@@ -175,6 +182,8 @@ public sealed partial class Movie
             DeleteThumbnail(currentCache);
             if (Stamp != incoming.Stamp)
             {
+                if (Stamp > 0 && incoming.Stamp > 0 && Size > 0 && incoming.Size > 0 && Size != incoming.Size)
+                    AutoChapters = null;
                 Duration = 0;
                 Width = 0;
                 Height = 0;
@@ -237,7 +246,8 @@ public static class Times
         long n = (long)value;
         return n >= 3600 ? $"{n / 3600}:{(n / 60) % 60:00}:{n % 60:00}" : $"{n / 60:00}:{n % 60:00}";
     }
-    public static string Bytes(long size) => size >= 1073741824 ? $"{size / 1073741824d:0.##} GB" : $"{size / 1048576d:0.#} MB";
+    public static string Bytes(long size) => size >= 1073741824 ? $"{size / 1073741824d:0.##} GB" :
+        size >= 1048576 ? $"{size / 1048576d:0.#} MB" : size >= 1024 ? $"{size / 1024d:0.#} KB" : $"{size} B";
     public static string[] Names(string input) => input.Split([',', '，', '、', ';', '\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     public static string Normal(string s) => s.Normalize(NormalizationForm.FormKC).ToLowerInvariant().Replace(" ", "").Replace("-", "").Replace("_", "");
 }
@@ -368,6 +378,8 @@ public record Filter(string Query = "", string Actor = "", string Tag = "", int?
 public sealed class Preferences
 {
     public double Volume { get; set; } = 65;
+    public bool NormalizeVolume { get; set; }
+    public List<SmartList> SmartLists { get; set; } = [];
     public bool Muted
     {
         get; set;
@@ -395,6 +407,8 @@ public sealed class Preferences
     public bool AutoUpdates { get; set; } = true;
     public bool LocalizeCatalog { get; set; } = true;
     public Dictionary<string, string> WordRules { get; set; } = new(StringComparer.Ordinal);
+    public List<TranslationTerm> TranslationTerms { get; set; } = [];
+    public bool MakeGlossaryCopy { get; set; } = true;
     public bool AutoProfiles { get; set; } = true;
     public bool CatalogPhotos { get; set; } = true;
     public bool GenreTags { get; set; } = true;
@@ -435,11 +449,14 @@ public sealed partial class Library : IDisposable
         CREATE TABLE IF NOT EXISTS backup_exports (path TEXT PRIMARY KEY COLLATE NOCASE, bytes INTEGER NOT NULL, stamp INTEGER NOT NULL, digest TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS caption_copies (name TEXT PRIMARY KEY COLLATE NOCASE, digest TEXT NOT NULL);
         """);
+        InitTranslationJournal();
         using var cmd = db.CreateCommand();
         cmd.CommandText = "SELECT doc FROM preferences WHERE k='main'";
         if (cmd.ExecuteScalar() is string pref)
             Settings = JsonSerializer.Deserialize<Preferences>(pref) ?? new();
         CheckTerms(Settings.GenreNames);
+        _ = new TranslationTerms(Settings.TranslationTerms);
+        SmartList.Validate(Settings.SmartLists);
         Words = new Wording(Settings.WordRules);
         ReadBook();
         cmd.CommandText = "SELECT doc FROM items";
@@ -584,12 +601,14 @@ public sealed partial class Library : IDisposable
         copy.Cover = "";
         copy.CoverStamp = 0;
         copy.Size = new FileInfo(file).Length;
+        if (v.Size > 0 && copy.Size != v.Size) copy.AutoChapters = null;
         copy.Stamp = File.GetLastWriteTimeUtc(file).Ticks;
         Save(copy);
         v.FilePath = file;
         v.Unavailable = false;
         v.Subtitle = copy.Subtitle;
         v.Tracks = copy.Tracks;
+        v.AutoChapters = copy.AutoChapters;
         v.Cover = "";
         v.CoverStamp = 0;
         v.Duration = 0;
@@ -610,6 +629,8 @@ public sealed partial class Library : IDisposable
     public void Restore(CollectionArchive data)
     {
         data.People.Check();
+        _ = new TranslationTerms(data.Settings.TranslationTerms);
+        SmartList.Validate(data.Settings.SmartLists);
         var nextWords = new Wording(data.Settings.WordRules);
         using var tx = db.BeginTransaction();
         using var cmd = db.CreateCommand();

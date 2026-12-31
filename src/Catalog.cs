@@ -18,6 +18,8 @@ public partial class Shell
         if (reset)
             page = 0;
         VisibleBookmarks = [];
+        if (activeSmart != null && (browse != "" || !Pref.SmartLists.Contains(activeSmart) ||
+            activeSmart.Criteria != SmartCriteria())) activeSmart = null;
         bulk.ShowIf(browse == "" && Db.Items.Count > 0);
         UpdateCaptionSelection();
         historyManage.ShowIf(browse == "" && Scope == Section.Watching && Db.Items.Count > 0);
@@ -43,6 +45,7 @@ public partial class Shell
             btn.Background = Paint(name == browse ? Deep : "Transparent");
         string title = pages.TryGetValue(Scope, out var activePage) ? activePage.Text.Text : "전체 영상";
         heading.Text = browse == "" ? title : browse;
+        if (activeSmart != null) heading.Text = "스마트 재생목록";
         chipList.Children.Clear();
         void Chip(string label, Action reset)
         {
@@ -50,6 +53,12 @@ public partial class Shell
             ((StackPanel)b.Content).Children[0].SetValue(MaxWidthProperty, 220d);
             b.Padding = new(10, 4, 9, 4);
             chipList.Put(b.Hint(label + " 해제").Space(0, 0, 6, 4));
+        }
+        if (activeSmart is { } smart)
+        {
+            Chip(smart.Name, () => Navigate(Section.All));
+            chipList.Put(ActionBtn("play", "연속 재생", () => StartList(smart), "active", 30)
+                .Space(0, 0, 7, 4)).Padding = new(8, 2, 8, 2);
         }
         if (personKey != "")
         {

@@ -57,7 +57,7 @@ public partial class Shell
         return PlayerWindow == null;
     }
 
-    void ShowPlayback(Movie movie, bool captions, double? start, bool scenes, SceneMark? bookmark)
+    void ShowPlayback(Movie movie, bool captions, double? start, bool scenes, SceneMark? bookmark, ListPlayback? playlist)
     {
         switchingPlayer = true;
         try
@@ -72,6 +72,7 @@ public partial class Shell
             if (!ClosePlayback()) return;
             if (closing || !ReferenceEquals(Db.FindMovie(movie.Key), movie)) return;
             var player = new Viewer(this, movie, captions, start, scenes, bookmark);
+            player.ConfigureList(playlist);
             PlayerWindow = player;
             playerLink.ShowIf(true);
             playerLink.Hint("재생 창으로 전환   ·   " + movie.DisplayTitle);

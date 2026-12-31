@@ -33,7 +33,7 @@ if($RunChecks){
             $qa=New-Item -ItemType Directory -Path (Join-Path (Split-Path -Parent (Split-Path -Parent $out)) 'qa') -Force
             Copy-Item -LiteralPath $fixture -Destination $qa.FullName
         }
-        foreach($suite in @('update','captions','translation','review','batch','power','data','films','people','catalog','seek','scenes','ui')){
+        foreach($suite in @('update','captions','translation','review','resume','terms','playtools','librarytools','batch','power','data','films','people','catalog','seek','scenes','ui')){
             $env:MOAPLAY_TEST_ROOT=Join-Path (Split-Path -Parent $out) "checks-$suite"
             $testOption=if($suite -eq 'scenes'){'--scene-check'}elseif($suite -eq 'ui'){'--ui-test'}else{"--$suite-check"}
             $test=Start-Process -FilePath (Join-Path $out 'MoaPlay.exe') -WorkingDirectory $out -ArgumentList $testOption -PassThru -WindowStyle Hidden

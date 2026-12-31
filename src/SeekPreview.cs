@@ -12,7 +12,7 @@ public partial class Viewer
     // Popup has its own surface above the player HWND. The decoder only receives
     // one seek at release; a preview never seeks the player or creates a file.
     readonly Dictionary<long, BitmapSource> frames = [];
-    readonly Queue<long> frameOrder = [];
+    readonly LinkedList<long> frameOrder = new();
     readonly SemaphoreSlim previewSlot = new(1);
     CancellationTokenSource? requested;
     Popup? seekTip;
@@ -22,7 +22,16 @@ public partial class Viewer
     bool frameErrorLogged;
     long frameKey = -1;
     double hoverX;
-    const int FrameLimit = 16;
+    const int FrameLimit = 64; // 224 x 126 x 4 x 64, below 7 MiB.
+    int previewRate;
+    long previousFrame = -1;
+    string previewFile = "";
+#if AUDIT
+    internal int CachedPreviews => frames.Count;
+    internal int PreviewDecodes { get; private set; }
+    internal long RequestedFrame => frameKey;
+    internal long PresentedFrame { get; private set; } = -1;
+#endif
     void EnsureSeekTip()
     {
         if (seekTip != null)
@@ -76,17 +85,46 @@ public partial class Viewer
         hoverTime.Text = Times.Clock(seconds);
         hoverScene.Text = HoverName(seconds);
         hoverPercent.Text = $"{Math.Clamp(seconds / Movie.Duration, 0, 1):P0}";
-        long key = (long)Math.Floor(Math.Clamp(seconds, 0, Math.Max(0, Movie.Duration - .10)) * 10);
-        bool enabled = Pref.TimelinePreview ?? Pref.Preview;
-        if (!enabled || key != frameKey)
+        int rate = Movie.Duration < 90 ? 10 : Movie.Duration < 900 ? 5 : 3;
+        if (previewFile != Movie.FilePath || previewRate != rate)
         {
             CancelFrame();
-            frameKey = enabled ? key : -1;
-            thumbImage.Source = enabled ? frames.GetValueOrDefault(key) : null;
-            if (enabled && thumbImage.Source == null)
-                FetchFrame(key);
+            previewFile = Movie.FilePath;
+            previewRate = rate;
+            frameKey = previousFrame = -1;
+            frames.Clear();
+            frameOrder.Clear();
+        }
+        long key = (long)Math.Floor(Math.Clamp(seconds, 0, Math.Max(0, Movie.Duration - .1)) * rate);
+        bool enabled = Pref.TimelinePreview ?? Pref.Preview;
+        if (!enabled)
+        {
+            CancelFrame();
+            frameKey = -1;
+            thumbImage.Source = null;
+        }
+        else if (key != frameKey || thumbImage.Source == null && requested == null)
+        {
+            previousFrame = frameKey;
+            frameKey = key;
+            if (frames.TryGetValue(key, out var hit)) Present(key, hit);
+            else
+            {
+                // Do not show an unrelated scene while moving across a long file.
+                thumbImage.Source = null;
+                if (requested == null) FetchFrame();
+            }
         }
         PositionSeekTip();
+    }
+    void Present(long key, BitmapSource frame)
+    {
+        frameOrder.Remove(key);
+        frameOrder.AddLast(key);
+        thumbImage.Source = frame;
+#if AUDIT
+        PresentedFrame = key;
+#endif
     }
     void CancelFrame()
     {
@@ -110,47 +148,80 @@ public partial class Viewer
                 seekTip.Child = null;
         }
     }
-    async void FetchFrame(long key)
+    // One coalescing reader per hover. Decode the requested picture first,
+    // then collect neighbouring samples from that very same FFmpeg process.
+    async void FetchFrame()
     {
-        using var pending = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        using var pending = new CancellationTokenSource();
         requested = pending;
         var ct = pending.Token;
         string path = Movie.FilePath;
-        double at = key / 10d, total = Movie.Duration;
+        double total = Movie.Duration;
+        int rate = previewRate;
+        bool valid() => !ct.IsCancellationRequested && requested == pending && !closed && frameKey >= 0 &&
+            previewFile == path && Movie.FilePath == path && (Pref.TimelinePreview ?? Pref.Preview);
+        bool Cache(long k, BitmapSource frame)
+        {
+            if (!valid()) return false;
+            if (frames.TryAdd(k, frame))
+            {
+                frameOrder.AddLast(k);
+                if (frameOrder.Count > FrameLimit)
+                {
+                    frames.Remove(frameOrder.First!.Value);
+                    frameOrder.RemoveFirst();
+                }
+            }
+            if (k == frameKey)
+            {
+                Present(k, frames[k]);
+                PositionSeekTip();
+            }
+            return Math.Abs(frameKey - k) <= 4;
+        }
         try
         {
-            await Task.Delay(200, ct);
+            // Throttle repeated pointer motion without restarting a dwell timer.
+            await Task.Delay(seeking ? 25 : 55, ct);
             await previewSlot.WaitAsync(ct);
-            BitmapSource frame;
             try
             {
-                frame = await Task.Run(async () =>
+                while (valid() && !frames.ContainsKey(frameKey))
                 {
-                    try
+                    long target = frameKey;
+                    int lead = previousFrame > target ? 2 : 0;
+                    long first = Math.Max(0, target - lead);
+                    int count = (int)Math.Min(5, Math.Max(1, Math.Ceiling(total * rate) - first));
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(4));
+                    var token = timeout.Token;
+#if AUDIT
+                    PreviewDecodes++;
+#endif
+                    await Task.Run(async () =>
                     {
-                        return await Media.Still(path, at, 224, ct, 126);
-                    }
-                    // A low-frame-rate video may have no frame after duration - 0.1s.
-                    catch (InvalidDataException) when (!ct.IsCancellationRequested && at > 0 && total - at < .5)
+                        await Media.PreviewStrip(path, first, count, rate, (k, image) =>
+                            Dispatcher.InvokeAsync(() => Cache(k, image)).Task, token);
+                    }, token);
+                    if (valid() && frameKey == target && !frames.ContainsKey(target))
                     {
-                        return await Media.Still(path, Math.Max(0, total - .55), 224, ct, 126);
+                        double at = target / (double)rate;
+                        if (total - at < .6) at = Math.Max(0, total - .55);
+                        var still = await Task.Run(() => Media.Still(path, at, 224, token, 126), token);
+                        Cache(target, still);
                     }
-                }, ct);
+                }
+                if (valid() && frames.TryGetValue(frameKey, out var frame) && thumbImage.Source == null)
+                {
+                    Present(frameKey, frame);
+                    PositionSeekTip();
+                }
             }
             finally { previewSlot.Release(); }
-            if (ct.IsCancellationRequested || requested != pending || closed || key != frameKey)
-                return;
-            while (frameOrder.Count >= FrameLimit)
-                frames.Remove(frameOrder.Dequeue());
-            frames[key] = frame;
-            frameOrder.Enqueue(key);
-            thumbImage.Source = frame;
-            PositionSeekTip();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            // Keep the time visible; do not repeatedly log failures from the same file.
             if (!ct.IsCancellationRequested && !frameErrorLogged)
             {
                 frameErrorLogged = true;
@@ -158,5 +229,35 @@ public partial class Viewer
             }
         }
         finally { if (requested == pending) requested = null; }
+    }
+}
+
+public static partial class Media
+{
+    internal static async Task PreviewStrip(string path, long first, int count, int rate,
+        Func<long, BitmapSource, Task<bool>> show, CancellationToken token)
+    {
+        const int width = 224, height = 126;
+        string vf = $"fps={rate}:start_time=0:round=up,scale={width}:{height}:force_original_aspect_ratio=decrease:" +
+            $"force_divisible_by=2:flags=fast_bilinear,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1";
+        using var child = Launch(Paths.Ffmpeg, "-v", "error", "-nostdin", "-threads", "2", "-filter_threads", "1",
+            "-protocol_whitelist", "file,pipe,crypto,data", "-ss", Num(first / (double)rate), "-i", path,
+            "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", vf, "-frames:v", count.ToString(CultureInfo.InvariantCulture),
+            "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1");
+        using var reg = token.Register(() => Stop(child));
+        try
+        {
+            var buffer = new byte[width * height * 4];
+            var stream = child.StandardOutput.BaseStream;
+            for (int i = 0; i < count; i++)
+            {
+                if (await stream.ReadAtLeastAsync(buffer, buffer.Length, false, token) != buffer.Length) break;
+                var image = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, buffer, width * 4);
+                image.Freeze();
+                if (!await show(first + i, image)) return;
+            }
+            await child.WaitForExitAsync(token);
+        }
+        finally { Stop(child); }
     }
 }

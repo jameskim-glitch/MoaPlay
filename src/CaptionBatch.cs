@@ -20,7 +20,7 @@ internal sealed record BatchOptions(string Language, bool Cpu, bool Detect, int 
 // Keep unfinished work in this library, never in a portable backup. A resumed
 // job resolves both film and source against the current library before reading.
 internal sealed record CaptionRequest(string Key, string PathName, long Size, long Stamp, BatchOptions Options,
-    string? Source = null, bool ResumeTranslation = false)
+    string? Source = null, bool ResumeTranslation = false, double Offset = 0, double Length = 0)
 {
     internal static CaptionRequest For(Movie m, BatchOptions options)
     {
@@ -103,6 +103,8 @@ internal sealed class CaptionTicket(CaptionRequest request, string title) : INot
 {
     public event PropertyChangedEventHandler? PropertyChanged;
     internal CaptionRequest Request { get; set; } = request;
+    internal double Duration { get; set; }
+    internal bool Partial { get; set; }
     internal string Key => Request.Key;
     internal CaptionState State { get; private set; } = CaptionState.Waiting;
     public string Title { get; } = title;
@@ -138,16 +140,21 @@ public sealed partial class Library
             CaptionRequest? row;
             try { row = JsonSerializer.Deserialize<CaptionRequest>(reader.GetString(1)); }
             catch (JsonException) { continue; }
-            if (row is { Options.Valid: true } && Guid.TryParseExact(row.Key, "N", out _) &&
+            if (row is { Options.Valid: true, Offset: >= 0 and < 3600000, Length: >= 0 and < 3600000 } &&
+                Guid.TryParseExact(row.Key, "N", out _) &&
                 reader.GetString(0) == "batch:" + row.Key && FindMovie(row.Key) != null)
                 yield return row;
         }
     }
 
-    internal void QueueCaptions(IEnumerable<CaptionRequest> requests)
+    internal void QueueCaptions(IEnumerable<CaptionRequest> requests, bool retry = false)
     {
         using var tx = db.BeginTransaction();
-        foreach (var request in requests) SaveRequest(request.Key, request, tx);
+        foreach (var request in requests)
+        {
+            if (!retry) DropProgress(request.Key, tx);
+            SaveRequest(request.Key, request, tx);
+        }
         tx.Commit();
     }
 
@@ -169,11 +176,18 @@ public sealed partial class Library
     // Link the new track and advance the checkpoint in the same SQLite commit.
     // A failed save cannot change the in-memory selection or its playback offset.
     internal void CommitCaption(Movie movie, string label, string file, string? original, bool apply, CaptionTicket? ticket, CaptionRequest? next,
-        bool preserveDelay = false)
+        bool preserveDelay = false, SubtitleTrack? modelTrack = null)
     {
         var copy = movie.Copy();
         copy.Tracks = [.. movie.Tracks];
+        if (modelTrack != null) copy.Attach(modelTrack.Label, modelTrack.File, modelTrack.SourceFile);
         copy.Attach(label, file, original);
+        if (modelTrack != null)
+        {
+            string pair = Guid.NewGuid().ToString("N");
+            copy.Tracks[^2] = copy.Tracks[^2] with { GlossaryPair = pair };
+            copy.Tracks[^1] = copy.Tracks[^1] with { GlossaryPair = pair };
+        }
         if (preserveDelay) copy.SubDelay = movie.SubDelay;
         if (!apply)
         {
@@ -183,7 +197,11 @@ public sealed partial class Library
         }
         using var tx = db.BeginTransaction();
         Save(copy, tx);
-        if (ticket != null) SaveRequest(ticket.Key, next, tx);
+        if (ticket != null)
+        {
+            SaveRequest(ticket.Key, next, tx);
+            DropProgress(ticket.Key, tx);
+        }
         tx.Commit();
         movie.Tracks = copy.Tracks;
         movie.Subtitle = copy.Subtitle;

@@ -53,6 +53,7 @@ internal sealed class DataInventory
     internal int Online { get; }
     internal int Profiles { get; }
     internal int Folders { get; }
+    internal int Playlists { get; }
     internal int People { get; }
     internal IReadOnlyList<BackupFile> Extra { get; }
     internal int Backups => Files.Count(x => x.Kind == DataKind.Backup);
@@ -72,7 +73,7 @@ internal sealed class DataInventory
     {
         Cleanup.History => History != 0,
         Cleanup.Catalog => Online + Profiles != 0 || Files.Any(x => x.Included(mode)),
-        Cleanup.Library => Movies + Folders + People != 0 || Files.Any(x => x.Included(mode)),
+        Cleanup.Library => Movies + Folders + People + Playlists != 0 || Files.Any(x => x.Included(mode)),
         Cleanup.Everything => true,
         _ => Files.Any(x => x.Included(mode))
     };
@@ -90,6 +91,7 @@ internal sealed class DataInventory
         var thumbs = new HashSet<string>(Names);
         Movies = db.Items.Count;
         Folders = db.Settings.Folders.Count;
+        Playlists = db.Settings.SmartLists.Count;
         Profiles = db.Book.Profiles.Count;
         People = db.Book.Links.Count + db.Book.Edits.Count + Profiles;
         foreach (var movie in db.Items)

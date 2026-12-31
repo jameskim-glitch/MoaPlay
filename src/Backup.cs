@@ -57,6 +57,8 @@ public static class Archive
         if (backup.Version != 1 || backup.Movies == null || backup.Settings?.Folders == null || string.IsNullOrWhiteSpace(backup.CaptionsRoot))
             throw new InvalidDataException("지원하는 형식의 백업이 아닙니다.");
         Library.CheckTerms(backup.Settings.GenreNames);
+        _ = new TranslationTerms(backup.Settings.TranslationTerms);
+        SmartList.Validate(backup.Settings.SmartLists);
         if (backup.People == null)
             throw new InvalidDataException("배우 정보가 올바르지 않습니다.");
         backup.People.Check();
@@ -135,7 +137,9 @@ public static class Archive
                 || !Regex.IsMatch(m.Cover, @"\.(jpg|jpeg|png)$", RegexOptions.IgnoreCase)))
                 m.Cover = "";
             m.Subtitle = LoadTrack(m.Subtitle);
-            m.Tracks = m.Tracks.Select(t => new SubtitleTrack(t.Label, LoadTrack(t.File), t.SourceFile == null ? null : LoadTrack(t.SourceFile))).ToList();
+            m.Tracks = m.Tracks.Select(t => t with { File = LoadTrack(t.File),
+                SourceFile = t.SourceFile == null ? null : LoadTrack(t.SourceFile),
+                GlossaryPair = Guid.TryParseExact(t.GlossaryPair, "N", out _) ? t.GlossaryPair : null }).ToList();
         }
         LoadArtwork(backup.People.Photos());
         if (backup.Settings.Folders.Any(f => !Path.IsPathFullyQualified(f)))
@@ -190,6 +194,7 @@ public partial class Shell
             Archive.Save(Db, rescue);
             var restored = Archive.Load(dlg.FileName, Db);
             Db.Restore(restored);
+            previousScan = null;
             ResetCaptionSelection();
             Jobs.Clear();
             parent.Close();

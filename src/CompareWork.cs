@@ -10,10 +10,17 @@ internal sealed partial class TranslationCompare
     // Tri can join two adjacent cues in the uninterrupted sample preview only.
     readonly record struct RunKey(TranslationMode Mode, string Language, bool Cpu, int Radius, string Model,
         int GroupStart, int GroupLength);
-    readonly Dictionary<RunKey, Dictionary<int, Cue>> cache = [];
-    sealed class Column(Dictionary<int, Cue> values)
+    readonly Dictionary<RunKey, RunData> cache = [];
+    sealed class RunData
     {
-        internal readonly Dictionary<int, Cue> Values = values;
+        internal readonly Dictionary<int, Cue> Values = [];
+        internal double Seconds;
+        internal int Lines;
+    }
+    sealed class Column(RunData data)
+    {
+        internal readonly RunData Run = data;
+        internal Dictionary<int, Cue> Values => Run.Values;
         internal TextBlock Info = null!;
         internal Button Select = null!;
         internal string? Error;
@@ -28,21 +35,26 @@ internal sealed partial class TranslationCompare
         bool grouped = Draft == null && mode == TranslationMode.Dialogue;
         var key = new RunKey(mode, Source, Cpu.IsChecked == true, CaptionModels.Surround(mode) ? Context.SelectedIndex : 0,
             link, grouped && scope.Length > 0 ? scope[0] : 0, grouped ? scope.Length : 0);
-        if (!cache.TryGetValue(key, out var values)) cache.Add(key, values = []);
+        if (!cache.TryGetValue(key, out var values)) cache.Add(key, values = new());
         return new Column(values);
     }
 
-    void Summarize(TranslationMode mode, Column column, string? elapsed = null)
+    void Summarize(TranslationMode mode, Column column)
     {
         var values = scope.Where(column.Values.ContainsKey).Select(i => column.Values[i]).ToList();
         if (values.Count == scope.Length && values.Count > 0) Results[mode] = values;
         int kept = scope.Count(i => column.Values.TryGetValue(i, out var cue) && IsOriginal(i, cue));
         string description = mode == TranslationMode.Dialogue
             ? (Draft != null ? "한 줄씩 번역" : "이어진 문장") : CaptionModels.Ranges[Context.SelectedIndex];
-        if (values.Count > 0) description = $"{values.Count:N0}줄" + (elapsed != null ? $" · {elapsed}" : " · 완료");
+        var run = column.Run;
+        string rate = run.Seconds >= .25 ? CaptionPace.Rate(run.Lines, run.Seconds) : "";
+        if (values.Count > 0)
+            description = $"{values.Count:N0}줄 · " + (rate == "" ? "완료" :
+                run.Lines == values.Count ? $"{run.Seconds:0.0}초 · {rate}" : rate);
         if (kept > 0) description += $" · 원문 {kept:N0}줄";
         column.Info.Text = column.Error != null ? "실패 · 다시 시도" : description;
-        column.Info.ToolTip = column.Error ?? description;
+        column.Info.ToolTip = column.Error ?? (rate == "" ? description :
+            $"같은 설정으로 번역한 누적 {run.Lines:N0}줄   ·   {run.Seconds:0.0}초   ·   {rate}");
         column.Info.Foreground = Paint(kept > 0 || column.Error != null ? Amber : Soft);
     }
 
@@ -75,6 +87,7 @@ internal sealed partial class TranslationCompare
             .Where(p => p.Indices.Length > 0).ToArray();
         if (pending.Length == 0)
         {
+            if (Draft != null && autoAfter.IsChecked == true) { await AutoReview(false); return; }
             SetStatus("선택한 줄의 비교 결과가 모두 있습니다. 다른 모델을 추가하거나 번역을 고르세요.");
             return;
         }
@@ -112,7 +125,9 @@ internal sealed partial class TranslationCompare
                         column.Values[indices[i]] = output[i];
                         Draft?.Observe(indices[i], output[i].Text);
                     }
-                    Summarize(mode, column, $"{clock.Elapsed.TotalSeconds:0.0}초");
+                    column.Run.Lines += indices.Length;
+                    column.Run.Seconds += clock.Elapsed.TotalSeconds;
+                    Summarize(mode, column);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex)
@@ -143,5 +158,7 @@ internal sealed partial class TranslationCompare
             Buttons();
             if (closing) { closing = false; Close(); }
         }
+        if (!ct.IsCancellationRequested && failures == 0 && Draft != null && autoAfter.IsChecked == true && IsVisible)
+            await AutoReview(false);
     }
 }

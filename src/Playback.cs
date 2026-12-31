@@ -139,6 +139,10 @@ public sealed class Player : IDisposable
         finally { mpv_free(ptr); }
     }
     public bool Set(string name, string value) => handle != 0 && mpv_set_property_string(handle, name, value) >= 0;
+    // Short, linked channel windows and a gain ceiling keep quiet speech
+    // audible without changing the user's mpv volume or the OS audio mixer.
+    internal bool Normalize(bool enabled) => Set("af", enabled
+        ? "lavfi=[dynaudnorm=f=150:g=9:p=0.92:m=4:r=0.15]" : "");
     public bool Command(params string[] args)
     {
         if (handle == 0)

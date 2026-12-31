@@ -47,6 +47,7 @@ internal sealed partial class TranslationCompare : FrameWindow
     {
         this.db = db;
         Draft = draft;
+        draft?.SetTerms(db.Settings.TranslationTerms);
         this.original = original;
         Owner = owner;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -68,15 +69,16 @@ internal sealed partial class TranslationCompare : FrameWindow
         Background = Paint(Bg);
         var body = Stage.Put(GridOf("*", "a a * a a").Space(20, 13, 20, 14));
         body.Put(controls);
-        var top = controls.Put(GridOf("* a a"));
+        var top = controls.Put(GridOf("* a a a a a a"));
         top.Put(Head(title, 18).Hint(title).Space(0, 0, 14));
         top.Put(Txt($"{original.Length:N0}줄", 14, Green, true).Space(0, 0, 16), 1);
+        AddReviewTools(top);
         top.Put(Btn("자막 모델 관리", () =>
         {
             CaptionModelDialog.Show(this, true);
             RefreshModels(true);
             Preview();
-        }, "active", null, 33), 2);
+        }, "active", null, 33), 6);
         var form = controls.Put(GridOf(draft == null ? "* * * 1.24* a" : "1.36* * a a 1.28* a").Space(0, 9));
         InputLanguage = Combo(["일본어", "영어", "중국어"], example ? 0 : Array.IndexOf(Languages, db.Settings.Lang));
         InputLanguage.IsEnabled = !example;
@@ -105,7 +107,11 @@ internal sealed partial class TranslationCompare : FrameWindow
             Choices.Add(mode, item);
             item.Click += (_, _) => Preview();
         }
-        if (draft != null) BuildReviewBar();
+        if (draft != null)
+        {
+            list.Put(autoAfter.Space(0, 0, 0, 5));
+            BuildReviewBar();
+        }
         else controls.Put(summary.Space(0, 6, 0, 10));
         body.Put(header, 0, 1);
         scroll = body.Put(Scroll(rows), 0, 2);
@@ -148,7 +154,11 @@ internal sealed partial class TranslationCompare : FrameWindow
         };
         RefreshModels(true);
         if (draft != null)
+        {
             flaggedTargets.UnionWith(Enumerable.Range(0, original.Length).Where(i => draft.Issues[i] != 0));
+            termTargets.UnionWith(Enumerable.Range(0, original.Length).Where(draft.Matched));
+            if (review && flaggedTargets.Count == 0 && termTargets.Count > 0) Filter!.SelectedIndex = TermsFilter;
+        }
         Preview(true);
     }
 

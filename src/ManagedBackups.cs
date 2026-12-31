@@ -107,6 +107,7 @@ public sealed partial class Library
     {
         var prefs = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(Settings))!;
         prefs.Folders = [];
+        prefs.SmartLists = [];
         Restore(new CollectionArchive(1, [], prefs, Paths.Captions));
     }
 

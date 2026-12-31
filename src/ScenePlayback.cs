@@ -10,6 +10,7 @@ public partial class Viewer
 {
     internal double? loopStart, loopEnd;
     internal SceneMark[] chapters = [];
+    internal SceneMark[] embedded = [], generated = [];
     internal readonly Button sceneButton = Btn(null!, null, "ghost", null, 34);
     internal readonly Button loopButton = Btn("A–B", null, "ghost", 46, 32);
     internal readonly Grid loopPanel = GridOf("* a a");
@@ -85,7 +86,14 @@ public partial class Viewer
                 continue;
             rows.Add(new(t, null, label.Length == 0 ? $"챕터 {i + 1}" : label));
         }
-        chapters = rows.OrderBy(x => x.Start).ToArray();
+        embedded = rows.OrderBy(x => x.Start).ToArray();
+        MergeChapters();
+    }
+    internal void MergeChapters()
+    {
+        generated = (Movie.AutoChapters ?? []).Where(t => (Movie.Duration <= 0 || t < Movie.Duration) &&
+            !embedded.Any(c => Math.Abs(c.Start - t) < .75)).Select((t, i) => new SceneMark(t, null, $"자동 챕터 {i + 1:00}")).ToArray();
+        chapters = embedded.Concat(generated).OrderBy(x => x.Start).ToArray();
         RefreshScenes();
     }
     void PaintMarks()

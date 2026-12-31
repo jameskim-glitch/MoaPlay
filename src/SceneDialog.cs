@@ -190,10 +190,12 @@ public partial class Viewer
             ab.Hint(action + "   R");
             var add = top.Put(ActionBtn("plus", "북마크 추가", null!, "primary", 36).Space(8), 2);
             add.Hint("이름과 위치 지정  ·  재생 중 B로 바로 추가");
-            var tools = win.Body.Put(GridOf("* a a").Space(0, 14, 0, 12));
+            var tools = win.Body.Put(GridOf("* a a a").Space(0, 14, 0, 12));
             tools.Put(search.Placeholder("북마크 이름, 챕터, 시각 검색", true).Space(0, 0, 10));
             tools.Put(IconBtn("prevframe", "현재 장면에서 이전 프레임으로   ,", () => Choose(() => StepFrame(false)), 35), 1);
             tools.Put(IconBtn("nextframe", "현재 장면에서 다음 프레임으로   .", () => Choose(() => StepFrame(true)), 35), 2);
+            var automatic = tools.Put(Btn("자동 챕터", null, "active", null, 35).Space(7)
+                .Hint("장면 전환을 분석하고 자동 챕터를 관리합니다."), 3);
             var bar = win.Body.Put(GridOf("* a a a").Space(0, 0, 0, 6));
             var count = bar.Put(Txt("", 13, Soft, true));
             var back = bar.Put(IconBtn("left", "이전 페이지", null, 28), 1);
@@ -294,7 +296,7 @@ public partial class Viewer
                         }, 32, Rose, 16).Space(0, 0, 6), 3);
                     }
                     else
-                        row.Put(Txt("내장", 12, Dim).Space(16, 0, 22), 2);
+                        row.Put(Txt(generated.Contains(item) ? "자동" : "내장", 12, Dim).Space(16, 0, 22), 2);
                     rows.Put(Box(row, "#1D2631", 8).Space(0, 0, 0, 5));
                 }
             }
@@ -308,6 +310,13 @@ public partial class Viewer
                 }
             };
             back.Click += (_, _) => { page--; Render(); };
+            automatic.Click += (_, _) =>
+            {
+                if (!AutoChapterDialog(win)) return;
+                page = 0;
+                search.Clear();
+                Render();
+            };
             more.Click += (_, _) => { page++; Render(); };
             search.TextChanged += (_, _) => { page = 0; Render(); };
             win.Body.Put(Txt("썸네일 클릭  바로 재생     B  빠른 저장     Ctrl+← / →  이전·다음 북마크     R  구간 반복", 12.5, Dim, false, true).Space(2, 11));

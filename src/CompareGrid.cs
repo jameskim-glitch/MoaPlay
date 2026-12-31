@@ -10,7 +10,8 @@ internal sealed partial class TranslationCompare
     internal readonly ComboBox? Filter;
     readonly StackPanel startField, countField;
     readonly HashSet<int> flaggedTargets = [], rangeTargets = [];
-    HashSet<int> Targets => Filter?.SelectedIndex == Range ? rangeTargets : flaggedTargets;
+    HashSet<int> Targets => Filter?.SelectedIndex == Range ? rangeTargets :
+        Filter?.SelectedIndex == TermsFilter ? termTargets : flaggedTargets;
     readonly TextBlock pageLabel = Txt("", 13, Soft, true);
     readonly TextBlock changed = Txt("", 13, Green, true);
     Button allRows = null!, clearRows = null!, previous = null!, next = null!;
@@ -24,7 +25,9 @@ internal sealed partial class TranslationCompare
         var issues = Draft!.Issues;
         return [$"의심 구간  {issues.Count(f => f != 0):N0}", $"전체 자막  {issues.Length:N0}",
             $"바꾼 줄  {Draft.Count:N0}", "현재 구간",
-            ..SubtitleChecks.Reasons.Select(r => $"{r.Name}  {issues.Count(f => (f & r.Flag) != 0):N0}")];
+            ..SubtitleChecks.Reasons.Select(r => $"{r.Name}  {issues.Count(f => (f & r.Flag) != 0):N0}"),
+            $"사전 일치  {Enumerable.Range(0, issues.Length).Count(Draft.Matched):N0}",
+            $"자동 선택  {Draft.AutoCount:N0}"];
     }
 
     void UpdateFilterLabels()
@@ -79,6 +82,7 @@ internal sealed partial class TranslationCompare
         bool editable = Draft != null;
         int count = editable ? scope.Count(Targets.Contains) : scope.Length;
         compare.IsEnabled = count > 0 && columns.Count > 0;
+        UpdateReviewTools(count);
         save.IsEnabled = !Busy && Draft is { Count: > 0 };
         if (editable)
         {
@@ -146,6 +150,8 @@ internal sealed partial class TranslationCompare
                 Suspicious => Draft!.Issues[i] != ReviewIssue.None,
                 All => true,
                 Changed => Draft!.Picked(i) != null,
+                _ when filter == TermsFilter => Draft!.Matched(i),
+                _ when filter == AutoFilter => Draft!.AutoReason(i) != null,
                 _ => (Draft!.Issues[i] & SubtitleChecks.Reasons[filter - FirstReason].Flag) != 0
             }).ToArray();
         }
@@ -156,7 +162,8 @@ internal sealed partial class TranslationCompare
             summary.Text = $"{scope[0] + 1:N0}–{scope[^1] + 1:N0}줄   ·   {original[scope[0]].StartLabel}  →  {original[scope[^1]].EndLabel}     /     모델 {columns.Count}개";
         if (columns.Count == 0) SetStatus("비교할 모델을 선택하세요. 자막 모델 관리에서 파일을 연결할 수 있습니다.", true);
         else if (Draft == null) SetStatus("한 번에 한 모델씩 이 PC에서 번역합니다. 이 창에서 완료된 결과는 유지됩니다.");
-        else SetStatus("체크한 줄만 재번역합니다. 바꿀 대사를 클릭하면 새 자막에 반영됩니다.");
+        else if (filter == TermsFilter) SetStatus("사전 제안 또는 적용 전 번역을 눌러 한 줄씩 고를 수 있습니다.");
+        else SetStatus("체크한 줄만 재번역합니다. 직접 고른 번역은 자동 선택해도 유지합니다.");
         grid = (Draft == null ? "1.16*" : "1.42* 1.13*") + string.Concat(columns.Keys.Select(_ => " *"));
         var headings = GridOf(grid);
         header.Child = headings;
@@ -217,6 +224,8 @@ internal sealed partial class TranslationCompare
         }
         detail.Put(Txt($"{i + 1:N0}    {cue.StartLabel}", 12.5, Soft, true, true).Hint(cue.Range), 1);
         source.Put(Txt(cue.Text, 14, White, false, true).Space(0, 5)).LineHeight = 21;
+        string rule = Draft?.TermLabel(i) ?? string.Join("  ·  ", sampleBook.Matches(cue.Text).Select(t => $"{t.Source} → {t.Preferred}"));
+        if (rule.Length > 0) source.Put(Txt("사전   " + rule, 12.5, Green, true, true).Space(0, 5).Hint(rule));
         int c = 1;
         if (Draft != null)
         {
@@ -232,8 +241,12 @@ internal sealed partial class TranslationCompare
             current.Put(Offer(i, Draft.Current[i].Text, null));
             foreach (var item in Draft.Saved(i))
                 current.Put(Offer(i, item.Text, item.Name));
+            if (Draft.Suggestion(i) is { } suggestion && !Draft.Saved(i).Contains(suggestion))
+                current.Put(Offer(i, suggestion.Text, suggestion.Name));
+            if (Draft.AutoReason(i) is { } reason)
+                source.Put(Txt("자동 선택   ·   " + reason, 12, Green, true, true).Space(0, 5));
             var pick = Draft.Picked(i);
-            if (pick != null && !Draft.Saved(i).Contains(pick) &&
+            if (pick != null && pick != Draft.Suggestion(i) && !Draft.Saved(i).Contains(pick) &&
                 !columns.Any(kv => CaptionModels.Name(kv.Key) == pick.Name && kv.Value.Values.GetValueOrDefault(i)?.Text == pick.Text))
                 current.Put(Offer(i, pick.Text, pick.Name));
         }
@@ -307,7 +320,7 @@ internal sealed partial class TranslationCompare
         if (Busy || Draft == null) return;
         Draft.Choose(i, choice);
         UpdateFilterLabels();
-        if (Filter!.SelectedIndex == Changed && Draft.Picked(i) == null) Preview();
+        if (Filter!.SelectedIndex == Changed && Draft.Picked(i) == null || Filter.SelectedIndex == AutoFilter) Preview();
         else
         {
             int index = Array.IndexOf(VisibleRows, i);

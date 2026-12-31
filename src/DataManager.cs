@@ -133,7 +133,7 @@ internal sealed class DataManager
         AddRow(Cleanup.Unused, "filter", "연결이 끊긴 이미지와 자막 사본, 임시 파일");
         AddRow(Cleanup.Catalog, "download", "온라인 작품 정보, 배우 프로필, 출연작 캐시");
         AddRow(Cleanup.Backups, "save", $"자동·수동 백업 {scan.Backups:N0}개  ·  다른 위치 {scan.Outside:N0}개");
-        AddRow(Cleanup.Library, "library", "등록 폴더와 영상 목록을 비우고 설정과 백업 유지", $"{scan.Movies:N0}편");
+        AddRow(Cleanup.Library, "library", "등록 폴더와 영상·재생목록을 비우고 설정과 백업 유지", $"{scan.Movies:N0}편");
         var danger = GridOf("38 * a");
         danger.Put(Icon("trash", 20, Rose).At(HorizontalAlignment.Left));
         danger.Put(Col(Txt(Title(Cleanup.Everything), 15, Rose, true),

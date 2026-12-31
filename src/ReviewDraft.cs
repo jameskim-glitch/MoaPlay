@@ -4,7 +4,7 @@ namespace MoaPlay;
 
 // Row numbers always refer to the unfiltered source. Screens, checked rows
 // and model settings can change without changing the user's explicit picks.
-internal sealed class ReviewDraft
+internal sealed partial class ReviewDraft
 {
     internal sealed record Choice(string Name, string Text);
     internal readonly Cue[] Source, Current;
@@ -34,6 +34,7 @@ internal sealed class ReviewDraft
         Source = original;
         Current = translated;
         Issues = SubtitleChecks.Scan(original, translated);
+        LoadPaired(movie, current);
         // Only use a previous result if its source and entire timeline match.
         // A file that has moved or lost its link must never block a new review.
         var found = new HashSet<TranslationMode>();
@@ -76,8 +77,10 @@ internal sealed class ReviewDraft
 
     internal void Choose(int i, Choice? choice)
     {
+        if (choice != null && !CanChoose(i, choice.Text)) return;
+        manual.Add(i);
+        automatic.Remove(i);
         if (choice == null) { changes.Remove(i); return; }
-        if (!CanChoose(i, choice.Text)) return;
         changes[i] = choice;
     }
 

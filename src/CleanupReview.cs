@@ -34,7 +34,7 @@ internal sealed class CleanupReview
             Cleanup.Unused => "연결되지 않은 이미지와 앱에서 만든 자막 사본, 중단된 작업의 임시 파일을 지웁니다. 영상에 연결된 자막과 사진은 남습니다.",
             Cleanup.Catalog => $"작품 정보 {scan.Online:N0}건과 받은 프로필 {scan.Profiles:N0}건, 자동 장르 태그, 온라인 이미지와 출연작 캐시를 지웁니다. 직접 입력한 정보와 기존 백업은 유지됩니다.",
             Cleanup.Backups => "목록에 표시된 모아플레이 백업을 휴지통을 거치지 않고 지웁니다. 현재 라이브러리와 설정은 남습니다.",
-            Cleanup.Library => $"영상 {scan.Movies:N0}편의 등록 정보와 이력, 별점, 북마크, 배우 정보, 이미지와 등록 폴더 목록을 지웁니다. 앱 설정, 자막 사본과 백업은 남습니다.",
+            Cleanup.Library => $"영상 {scan.Movies:N0}편의 등록 정보와 이력, 별점, 북마크, 배우 정보, 이미지, 등록 폴더와 스마트 재생목록 {scan.Playlists:N0}개를 지웁니다. 개인 번역 사전 등 앱 설정, 자막 사본과 백업은 남습니다.",
             _ => "영상 목록, 기록, 북마크, 배우, 태그, 설정, 앱이 만든 자막과 확인한 백업을 휴지통을 거치지 않고 지웁니다. 새 백업을 만들지 않습니다."
         };
         var info = Col(Txt(title, 15, full ? Rose : White, true, true));

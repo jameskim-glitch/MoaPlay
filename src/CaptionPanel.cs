@@ -20,6 +20,7 @@ public partial class Viewer
     readonly TextBlock delayValue = Txt("0.0초", 12.5, Soft);
     readonly Button convert = ActionBtn("spark", "자동 자막", null, "primary", 36);
     readonly Button cancelTask = IconBtn("x", "자막 작업 취소", null, 30, Rose);
+    readonly Button holdTask = Btn("", null, "active", null, 30);
     readonly ProgressBar jobbar = new() { Height = 3, Minimum = 0, Maximum = 100, Foreground = Paint(Green), Background = Paint(Line), BorderThickness = new(0) };
     readonly List<SubtitleTrack> available = [];
     List<Cue> sourceLines = [];
@@ -56,7 +57,9 @@ public partial class Viewer
         panelMessage.MaxHeight = 53;
         messages.Put(panelMessage);
         cancelTask.Click += (_, _) => Jobs.SkipCurrent();
-        messages.Put(cancelTask, 1);
+        holdTask.Click += (_, _) => Jobs.ToggleHold();
+        holdTask.Padding = new(6, 2, 6, 2);
+        messages.Put(Row(holdTask, cancelTask), 1);
         messages.Put(jobbar.Space(0, 4, 0, 4), 0, 1, 2);
         var choice = root.Put(GridOf("* a").Space(0, 6, 0, 3), 0, 3);
         choice.Put(track);
@@ -64,7 +67,8 @@ public partial class Viewer
         track.SelectionChanged += (_, _) => SelectTrack();
         var editBar = root.Put(GridOf("* a a a a").Space(0, 1, 0, 4), 0, 4);
         editBar.Put(total);
-        editBar.Put(Txt("싱크", 12, Dim).Space(3, 0, 4), 1);
+        editBar.Put(Btn("자동 싱크", AutoSync, "active", null, 28).Space(3, 0, 4)
+            .Hint("말소리를 분석해 싱크 추천 및 이전 값 복원"), 1).Padding = new(7, 2, 7, 2);
         editBar.Put(IconBtn("minus", "자막을 0.1초 앞당기기", () => AdjustDelay(-.1), 27, Soft, 15), 2);
         editBar.Put(delayValue.At(HorizontalAlignment.Center).Space(3, 0, 3), 3);
         editBar.Put(IconBtn("plus", "자막을 0.1초 늦추기", () => AdjustDelay(.1), 27, Soft, 15), 4);
@@ -169,9 +173,9 @@ public partial class Viewer
             RefreshTracks();
             return;
         }
+        if (!Movie.SameSubtitleTiming(selected.File, selected.SourceFile)) Movie.SubDelay = 0;
         Movie.Subtitle = selected.File;
         Movie.SubHidden = false;
-        Movie.SubDelay = 0;
         Db.Save(Movie);
         RefreshTracks();
         LoadSelected();
@@ -500,12 +504,18 @@ public partial class Viewer
     {
         convert.IsEnabled = !Jobs.Busy;
         bool current = Jobs.CurrentKey == Movie.Key;
+        holdTask.ShowIf(current);
+        holdTask.Content = Jobs.Held ? "계속" : "일시정지";
+        holdTask.IsEnabled = Jobs.CanHold;
+        holdTask.ToolTip = current ? Jobs.ClockDetail : null;
+        jobbar.ToolTip = holdTask.ToolTip;
         cancelTask.ShowIf(current);
         cancelTask.ToolTip = Jobs.InBatch ? "이 영상만 중지하고 다음 영상으로" : "자막 작업 취소";
         jobbar.ShowIf(current);
         jobbar.Value = Jobs.Percent;
         if (Jobs.Busy)
-            ShowMessage(current ? Jobs.Label : Jobs.Applies(Movie) ? "이 영상은 자막 작업 목록에서 대기 중입니다." : "다른 영상의 자막을 처리하고 있습니다.");
+            ShowMessage(current ? Jobs.Held ? "현재 작업 일시정지" : Jobs.Current?.Detail ?? Jobs.Label :
+                Jobs.Applies(Movie) ? "이 영상은 자막 작업 목록에서 대기 중입니다." : "다른 영상의 자막을 처리하고 있습니다.");
         else if (panelMessage.Text is "이 영상은 자막 작업 목록에서 대기 중입니다." or "다른 영상의 자막을 처리하고 있습니다.")
             ShowMessage("");
     }

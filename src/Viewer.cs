@@ -30,6 +30,7 @@ public partial class Viewer : FrameWindow
     internal readonly Slider timeline = new() { IsMoveToPointEnabled = false, Minimum = 0, Maximum = 1, SmallChange = 1, LargeChange = 5, Focusable = false };
     readonly Slider volume = new() { Minimum = 0, Maximum = 100, SmallChange = 1, LargeChange = 5, Width = 86, Focusable = false };
     readonly Button play, mute, theater, ccButton, editSubs, heart;
+    readonly Button level = Btn("음량 평준화", null, "ghost", null, 33);
     readonly Border statusBar;
     readonly ComboBox speeds;
     internal readonly ComboBox audioChoices = new() { Width = 128, Height = 28, MinHeight = 28, Padding = new(7, 3, 26, 3), FontSize = 12, Visibility = Visibility.Collapsed };
@@ -82,16 +83,22 @@ public partial class Viewer : FrameWindow
             WindowState = WindowState.Maximized;
         Caption.Height = 53;
         Caption.Background = Paint("#131720");
-        var top = HeaderContent.Put(GridOf("a a * a a a a"));
+        var top = HeaderContent.Put(GridOf("a a * a a a a a a"));
         var back = top.Put(ActionBtn("back", "라이브러리", () => shell.BringBack(), "ghost", 36).Space(8));
         back.Hint("재생을 계속하며 라이브러리로 전환");
         back.FontSize = 13;
         top.Put(Box(null, Line, 0).Space(3, 16, 18, 16), 1).Width = 1;
         title = top.Put(Txt(movie.DisplayTitle, 15, White, true).Hint(movie.DisplayTitle).Space(0, 0, 12), 2);
-        heart = top.Put(IconBtn("heart", "즐겨찾기", () => { shell.ToggleFavorite(Movie); UpdateInfo(); }), 3);
-        top.Put(ActionBtn("info", "작품 정보", OpenWork, "ghost", 34).Space(0, 0, 2), 4);
-        top.Put(IconBtn("edit", "영상 정보 편집", EditInfo).Space(3), 5);
-        top.Put(IconBtn("help", "재생 단축키   F1", PlaybackHelp).Space(3, 0, 13), 6);
+        heart = top.Put(IconBtn("heart", "즐겨찾기", () => { shell.ToggleFavorite(Movie); UpdateInfo(); }), 5);
+        top.Put(ActionBtn("info", "작품 정보", OpenWork, "ghost", 34).Space(0, 0, 2), 6);
+        top.Put(IconBtn("edit", "영상 정보 편집", EditInfo).Space(3), 7);
+        top.Put(IconBtn("help", "재생 단축키   F1", PlaybackHelp).Space(3, 0, 13), 8);
+        level.Click += (_, _) => ToggleLevel();
+        level.Padding = new(9, 2, 9, 2);
+        top.Put(level.Space(0, 0, 6), 3);
+        top.Put(Btn("대사 검색", FindDialogue, "active", null, 33).Hint("원문과 번역 자막에서 찾기   Ctrl+F").Space(0, 0, 6), 4)
+            .Padding = new(9, 2, 9, 2);
+        LevelLabel();
         var layout = Stage.Put(GridOf("* a"));
         layout.Put(canvas);
         layout.Put(right, 1);
@@ -121,7 +128,9 @@ public partial class Viewer : FrameWindow
         };
         clickTimer.Tick += (_, _) => { clickTimer.Stop(); TogglePlay(); };
         screen.MouseWheel += (_, e) => { ChangeVolume(e.Delta > 0 ? 5 : -5); e.Handled = true; };
-        var tray = GridOf("*", "a a a a").Space(16, 4, 16, 8);
+        var tray = GridOf("*", "a a a a a").Space(16, 4, 16, 8);
+        tray.Put(playlistBar.Space(0, 4), 0, 4);
+        playlistBar.ShowIf(false);
         transport = canvas.Put(Box(tray, "#141921", 0), 0, 1);
         tray.Put(timeline);
         BindTimeline();
@@ -224,6 +233,7 @@ public partial class Viewer : FrameWindow
             engine = new Player(video.Handle, TestQuiet);
             engine.Set("volume", Media.Num(Pref.Volume));
             engine.Set("mute", Pref.Muted ? "yes" : "no");
+            if (Pref.NormalizeVolume && !engine.Normalize(true)) Tell("음량 평준화를 켤 수 없습니다.");
             engine.Open(Movie.FilePath, start, captionAtOpen || showScenesOnOpen || initialBookmark?.End != null);
             clock.Start();
             FitPlayer();
@@ -392,6 +402,7 @@ public partial class Viewer : FrameWindow
                 Movie.WatchedHere = true;
                 Db.Save(Movie);
             }
+            TrackListEnd(end, paused);
             wasEnd = end;
             SavePosition(false);
             if (state.Text.Length > 0 && DateTime.UtcNow > stateEnd)
@@ -471,6 +482,26 @@ public partial class Viewer : FrameWindow
         Db.Save(Movie);
     }
     void UpdateVolume() => mute.Content = Ui.Icon(Pref.Muted || Pref.Volume == 0 ? "mute" : "volume", 19, White);
+    void LevelLabel()
+    {
+        level.Content = Pref.NormalizeVolume ? "평준화 켜짐" : "음량 평준화";
+        level.Foreground = Paint(Pref.NormalizeVolume ? Green : Soft);
+        level.Background = Paint(Pref.NormalizeVolume ? Deep : "Transparent");
+        level.Hint("음량 자동 평준화   Ctrl+N\n영상과 대사 사이의 음량 차이를 줄입니다. 앱 안에서만 적용됩니다.");
+    }
+    internal bool ApplyLevel(bool enabled)
+    {
+        if (engine != null && !engine.Normalize(enabled)) { Tell("음량 평준화를 변경하지 못했습니다."); return false; }
+        Pref.NormalizeVolume = enabled;
+        LevelLabel();
+        return true;
+    }
+    void ToggleLevel()
+    {
+        if (!ApplyLevel(!Pref.NormalizeVolume)) return;
+        Db.SaveSettings();
+        Tell(Pref.NormalizeVolume ? "음량 자동 평준화 켬" : "음량 자동 평준화 끔");
+    }
     void ApplyVolume(double n)
     {
         n = Math.Clamp(n, 0, 100);
@@ -625,8 +656,26 @@ public partial class Viewer : FrameWindow
             e.Handled = true;
             return;
         }
-        if (Keyboard.FocusedElement is TextBox || Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true })
+        if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) FindDialogue();
             return;
+        }
+        if (IsKeyboardFocusWithin && (Keyboard.FocusedElement is TextBox || Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true }))
+            return;
+        if (e.Key == Key.N && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) ToggleLevel();
+            return;
+        }
+        if (PlayingList != null && e.Key is Key.PageUp or Key.PageDown && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) SkipList(e.Key == Key.PageUp ? -1 : 1);
+            return;
+        }
         if (e.IsRepeat && e.Key is Key.Space or Key.K or Key.F or Key.F11 or Key.C or Key.V or Key.M or Key.I or Key.Back or Key.G or Key.F1)
         {
             e.Handled = true;

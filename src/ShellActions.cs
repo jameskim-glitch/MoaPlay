@@ -118,7 +118,8 @@ public partial class Shell
         }
         catch (Exception ex) { Sheet.Info(this, "영상 연결", ex.Message); return false; }
     }
-    internal void OpenMovie(Movie movie, bool captions = false, double? start = null, bool scenes = false, SceneMark? bookmark = null)
+    internal void OpenMovie(Movie movie, bool captions = false, double? start = null, bool scenes = false, SceneMark? bookmark = null,
+        ListPlayback? playlist = null)
     {
         if (closing || HasPrompt || MaintenanceActive || RestartRequired || PendingInstall != null || switchingPlayer) return;
         if (!ReferenceEquals(Db.FindMovie(movie.Key), movie))
@@ -158,7 +159,7 @@ public partial class Shell
             t.StopPreview();
         foreach (var t in Tiles.Children.OfType<BookmarkTile>())
             t.Frame.CancelPending();
-        ShowPlayback(movie, captions, start, scenes, bookmark);
+        ShowPlayback(movie, captions, start, scenes, bookmark, playlist);
     }
     internal void More(Movie movie)
     {
@@ -217,11 +218,12 @@ public partial class Shell
     {
         var w = new Sheet(this, "설정 및 백업", 568);
         UpdateSettingsRow(w);
-        var models = w.Body.Put(GridOf("* a a").Space(0, 0, 0, 16));
+        var models = w.Body.Put(GridOf("* a a a").Space(0, 0, 0, 16));
         models.Put(Col(Txt("자동 자막과 번역", 15, White, true),
-            Txt("모델 설치 및 외부 파일 연결", 13, Soft).Space(0, 5)));
-        models.Put(Btn("예문 비교", () => TranslationCompare.Sample(w, Db)).Space(0, 0, 7), 1);
-        models.Put(ActionBtn("cc", "자막 모델 관리", () => CaptionModelDialog.Show(w), "active"), 2);
+            Txt("번역 표현과 모델 선택", 13, Soft).Space(0, 5)));
+        models.Put(Btn("번역 사전", () => new TermEditor(w, Db).View.ShowForm()).Space(0, 0, 7), 1);
+        models.Put(Btn("예문 비교", () => TranslationCompare.Sample(w, Db)).Space(0, 0, 7), 2);
+        models.Put(ActionBtn("cc", "자막 모델 관리", () => CaptionModelDialog.Show(w), "active"), 3);
         w.Body.Put(Rule().Space(0, 0, 0, 16));
         var manage = w.Body.Put(GridOf("* a").Space(0, 0, 0, 15));
         manage.Put(Col(Txt("개인정보 및 데이터 관리", 15, White, true),
@@ -230,7 +232,8 @@ public partial class Shell
         w.Body.Put(Rule().Space(0, 0, 0, 16));
         w.Body.Put(Txt("재생 및 목록", 14, Green, true));
         var preview = w.Body.Put(Check("표지에 마우스를 올리면 무음 미리보기", Pref.Preview).Space(0, 16));
-        var timelinePreview = w.Body.Put(Check("재생바 위에 마우스를 멈추면 장면 미리보기", Pref.TimelinePreview ?? Pref.Preview).Space(0, 15));
+        var timelinePreview = w.Body.Put(Check("재생바 위에서 장면 미리보기", Pref.TimelinePreview ?? Pref.Preview).Space(0, 15));
+        var normalize = w.Body.Put(Check("음량 자동 평준화로 영상마다 다른 소리 크기 완화", Pref.NormalizeVolume).Space(0, 15));
         var resume = w.Body.Put(Check("마지막 위치에서 이어보기", Pref.Resume).Space(0, 15));
         var folderTag = w.Body.Put(Check("새 영상에 바로 위 폴더 이름을 태그로 추가", Pref.FolderTag).Space(0, 15));
         var cpu = w.Body.Put(Check("자막 생성과 작품 정보 번역에 CPU만 사용", Pref.Cpu).Space(0, 15));
@@ -288,6 +291,8 @@ public partial class Shell
             Pref.FolderTag = folderTag.IsChecked == true;
             Pref.Preview = preview.IsChecked == true;
             Pref.TimelinePreview = timelinePreview.IsChecked == true;
+            bool enabled = normalize.IsChecked == true;
+            if (enabled != Pref.NormalizeVolume && PlayerWindow?.ApplyLevel(enabled) != false) Pref.NormalizeVolume = enabled;
             Db.SaveSettings();
             w.Finish();
         }, true);
@@ -328,9 +333,13 @@ public partial class Shell
         {
             // Do not save the settings sheet's old folder list on the way out.
             settings.Close();
+            previousScan = null;
             ResetCaptionSelection();
-            Jobs.Clear();
-            if (!RestartRequired) Navigate(Section.All);
+            if (!RestartRequired)
+            {
+                Jobs.Clear();
+                Navigate(Section.All);
+            }
             return;
         }
         Refresh(false);

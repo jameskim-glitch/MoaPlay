@@ -26,6 +26,21 @@ public sealed class CaptionTasks
     readonly Queue<CaptionTicket> waiting = new();
     readonly HashSet<string> pending = new(StringComparer.Ordinal);
     CancellationTokenSource? cancel;
+    CaptionGate? gate;
+    readonly CaptionPace pace = new();
+    internal bool Held => gate?.Held == true;
+    internal bool CanHold => gate != null && !stopping && !leaving && cancel is { IsCancellationRequested: false };
+    readonly BatchPace batchPace = new();
+    internal string ClockDetail
+    {
+        get
+        {
+            if (Held) return "현재 작업을 일시정지했습니다. 계속하면 같은 위치에서 처리합니다.";
+            string all = Remaining > 1 && !Paused && !stopping && Current is { } active
+                ? CaptionPace.Estimate(batchPace.Remaining(active, pace.SecondsLeft)) : "";
+            return all == "" ? pace.Detail : pace.Detail + "\n전체 작업   ·   " + all;
+        }
+    }
     bool driving, stopping, leaving;
     int savedCount, reviewCount, failedCount, skippedCount, stoppedCount;
     internal CaptionTicket? Current { get; private set; }
@@ -35,7 +50,7 @@ public sealed class CaptionTasks
     internal int BatchId { get; private set; }
     internal BatchPowerOff PowerOff { get; private set; }
     internal bool KeepingAwake => PowerOff != BatchPowerOff.Off && !stopping && !leaving &&
-        InBatch && (!Paused || Current != null);
+        InBatch && !Held && (!Paused || Current != null);
     internal bool InBatch => driving || pending.Count > 0;
     internal int Remaining => pending.Count;
     internal int Done => Items.Count - Remaining;
@@ -70,6 +85,12 @@ public sealed class CaptionTasks
     public bool Applies(Movie movie) => CurrentKey == movie.Key || pending.Contains(movie.Key);
     void Add(CaptionTicket ticket)
     {
+        var saved = db.SavedLines(ticket.Key);
+        ticket.Partial = saved.Done > 0 || ticket.Request is { ResumeTranslation: true } or { Length: > 0 } or { Offset: > 0 };
+        ticket.Duration = db.FindMovie(ticket.Key)?.Duration ?? 0;
+        batchPace.Add(ticket);
+        if (saved.Done > 0)
+            ticket.Set(CaptionState.Waiting, $"번역 {saved.Done:N0} / {saved.Total:N0}줄 저장됨   ·   {CaptionModels.Name(ticket.Request.Options.Translation)}");
         pending.Add(ticket.Key);
         waiting.Enqueue(ticket);
         Items.Add(ticket);
@@ -78,6 +99,8 @@ public sealed class CaptionTasks
     internal void Clear()
     {
         if (Busy) return;
+        db.PruneProgress();
+        batchPace.Reset();
         PowerOff = BatchPowerOff.Off;
         Items.Clear();
         savedCount = reviewCount = skippedCount = failedCount = stoppedCount = 0;
@@ -103,15 +126,15 @@ public sealed class CaptionTasks
     {
         if (Busy) return 0;
         return Submit(Items.Where(t => t.State is CaptionState.Failed or CaptionState.Stopped).Select(t => t.Request)
-            .DistinctBy(r => r.Key));
+            .DistinctBy(r => r.Key), retry: true);
     }
 
-    int Submit(IEnumerable<CaptionRequest> requests, BatchPowerOff? powerOff = null)
+    int Submit(IEnumerable<CaptionRequest> requests, BatchPowerOff? powerOff = null, bool retry = false)
     {
         if (leaving || stopping || Busy && !InBatch) return 0;
         var extra = requests.Where(r => db.FindMovie(r.Key) != null && !pending.Contains(r.Key)).ToArray();
         if (extra.Length == 0) return 0;
-        db.QueueCaptions(extra);
+        db.QueueCaptions(extra, retry);
         if (!Busy)
         {
             BatchId++;
@@ -139,6 +162,15 @@ public sealed class CaptionTasks
         else Changed?.Invoke();
     }
 
+    internal void ToggleHold()
+    {
+        if (!CanHold) return;
+        gate!.Set(!Held);
+        pace.Pause(Held);
+        batchPace.Pause(Held);
+        Changed?.Invoke();
+    }
+
     internal void SkipCurrent()
     {
         if (cancel == null) return;
@@ -150,6 +182,7 @@ public sealed class CaptionTasks
     {
         if (ticket.State != CaptionState.Waiting || !pending.Contains(ticket.Key) || leaving) return;
         db.SaveRequest(ticket.Key, null);
+        db.DropProgress(ticket.Key);
         if (Remaining == 1) PowerOff = BatchPowerOff.Off;
         FinishTicket(ticket, CaptionState.Skipped, "대기 목록에서 제외했습니다.");
         if (!driving && Remaining == 0) CompleteBatch();
@@ -183,6 +216,7 @@ public sealed class CaptionTasks
     void FinishTicket(CaptionTicket ticket, CaptionState state, string text)
     {
         pending.Remove(ticket.Key);
+        batchPace.End(ticket, state is CaptionState.Saved or CaptionState.Review ? batchPace.Elapsed : 0);
         ticket.Set(state, text);
         switch (state)
         {
@@ -221,7 +255,8 @@ public sealed class CaptionTasks
                     FinishTicket(ticket, CaptionState.Failed, "영상이 변경됐습니다. 목록에서 다시 선택해 주세요.");
                 }
                 else
-                    await Process(item, ticket.Request.Options.Job(item.FilePath), ticket.Request.Options.Korean, ticket);
+                    await Process(item, ticket.Request.Options.Job(item.FilePath) with
+                        { Offset = ticket.Request.Offset, Length = ticket.Request.Length }, ticket.Request.Options.Korean, ticket);
                 Current = null;
                 if (leaving) return;
                 // Give input, playback and cancellation a turn between short/invalid files.
@@ -262,12 +297,32 @@ public sealed class CaptionTasks
         Changed?.Invoke();
     }
 
-    public Task Start(Movie movie, SpeechJob job, bool korean, string? subtitleSource = null) =>
-        Busy || leaving ? Task.CompletedTask : Process(movie, job, korean, null, subtitleSource);
+    public Task Start(Movie movie, SpeechJob job, bool korean, string? subtitleSource = null)
+    {
+        if (Busy || leaving) return Task.CompletedTask;
+        bool only = job.TranslateLines != null;
+        string? source = only ? subtitleSource ?? movie.Subtitle : null;
+        var options = new BatchOptions(job.Language, job.Cpu, job.Detect, job.Audio, job.Recognition,
+            job.Translation, korean, only, false, job.ContextRadius);
+        // Only persist jobs that can be reconstructed from a track in this library.
+        if (options.Valid && ReferenceEquals(db.FindMovie(movie.Key), movie) &&
+            (!only || !string.IsNullOrEmpty(source) && CaptionRequest.HasSource(movie, source) && File.Exists(source)))
+        {
+            var request = new CaptionRequest(movie.Key, movie.FilePath, movie.Size, movie.Stamp, options,
+                source, Offset: job.Offset, Length: job.Length);
+            Submit([request], BatchPowerOff.Off);
+            return Completion;
+        }
+        return Process(movie, job, korean, null, subtitleSource);
+    }
 
     async Task Process(Movie movie, SpeechJob job, bool korean, CaptionTicket? ticket, string? subtitleSource = null)
     {
         using var operation = new CancellationTokenSource();
+        batchPace.Start();
+        using var run = new CaptionGate();
+        gate = run;
+        job = job with { RunGate = run.Id };
         cancel = operation;
         var ct = operation.Token;
         CurrentKey = movie.Key;
@@ -291,7 +346,7 @@ public sealed class CaptionTasks
                 throw new IOException("작업하던 영상이 목록에서 변경됐습니다.");
             return m;
         }
-        void SaveTrack(IEnumerable<Cue> cues, string text, string lang, int remaining = 0)
+        void SaveTrack(IEnumerable<Cue> cues, string text, string lang, int remaining = 0, Cue[]? revised = null, int changed = 0)
         {
             var m = Target();
             string file = db.SaveCaptionCopy(m, cues, lang);
@@ -299,13 +354,23 @@ public sealed class CaptionTasks
             CaptionRequest? next = !translating && korean && ticket != null
                 ? ticket.Request with { Source = file, ResumeTranslation = true } : null;
             string note = remaining > 0 ? $" · 원문 잔여 {remaining:N0}줄" : "";
-            db.CommitCaption(m, $"{text}   ·   {stamp}{range}{note}", file, translating ? original : null, use, ticket, next);
+            var label = $"{text}   ·   {stamp}{range}{note}";
+            SubtitleTrack? modelTrack = null;
+            if (revised != null && changed > 0)
+            {
+                modelTrack = new(label, file, original);
+                file = db.SaveCaptionCopy(m, revised, lang);
+                label = $"{text} · 사전 적용 {changed:N0}줄   ·   {stamp}{range}{note}";
+            }
+            db.CommitCaption(m, label, file, translating ? original : null, use, ticket, next, modelTrack: modelTrack);
             if (!translating) original = file;
             if (use) selection = (m.Subtitle, m.SubHidden, m.SubDelay);
             saved = true;
         }
         try
         {
+            pace.Begin(job.Recognition switch { RecognitionMode.Large => "Whisper large-v3",
+                RecognitionMode.Detailed => "Whisper 정밀", _ => "Whisper 빠르게" }, false);
             Report("자막 작업을 시작합니다", 0);
             var rows = job.TranslateLines;
             if (ticket is { Request: var request })
@@ -324,7 +389,7 @@ public sealed class CaptionTasks
                         throw new IOException("영상이 변경됐습니다. 다시 스캔해 주세요.");
                     return (false, (Cue[]?)null);
                 }, ct);
-                ct.ThrowIfCancellationRequested();
+                await run.Continue(ct);
                 if (prep.Item1)
                 {
                     state = CaptionState.Skipped;
@@ -338,11 +403,12 @@ public sealed class CaptionTasks
                 var progress = new Progress<SpeechStatus>(s =>
                 {
                     if (ct.IsCancellationRequested || cancel != operation || translating) return;
+                    pace.Update(s);
                     int p = korean ? (int)(s.Percent * .6) : s.Percent;
                     Report($"{s.Message}   ·   {p}%   ·   {s.Count:N0}줄", p);
                 });
                 var lines = await Task.Run(() => RunSpeech(job, progress, ct), ct);
-                ct.ThrowIfCancellationRequested();
+                await run.Continue(ct);
                 rows = [.. lines];
                 if (rows.Length == 0) throw new InvalidDataException("인식된 대사가 없습니다.");
                 SaveTrack(rows, job.Language == "auto" ? "원어 자막" : language + " 원문", job.Language == "auto" ? "original" : job.Language);
@@ -356,19 +422,47 @@ public sealed class CaptionTasks
                 var progress = new Progress<SpeechStatus>(s =>
                 {
                     if (ct.IsCancellationRequested || cancel != operation) return;
+                    pace.Update(s);
                     int p = offset + (int)(s.Percent * (100 - offset) / 100d);
                     Report($"{s.Message}   ·   {p}%", p);
                 });
                 string model = CaptionModels.Name(job.Translation);
                 var linkedFile = db.ResolveTranslation(job.Translation);
-                Report($"{model} 한국어 번역을 시작합니다", offset);
+                var glossary = db.Settings.MakeGlossaryCopy ? new TranslationTerms(db.Settings.TranslationTerms) : TranslationTerms.Empty;
+                var translation = job with { TranslateLines = rows, LinkedFile = linkedFile };
+                ResumePoint? resume = null;
+                bool changed = false;
+                if (ticket != null)
+                {
+                    var signature = await Task.Run(() => TranslationJournal.Signature(translation), ct);
+                    await run.Continue(ct);
+                    int old = db.SavedLines(ticket.Key).Done;
+                    resume = db.BeginTranslation(ticket.Key, signature, rows.Length);
+                    changed = old > 0 && resume.Done == 0;
+                }
+                int done = resume?.Done ?? 0;
+                pace.Begin(model, Held, done, rows.Length);
+                Report(changed ? "원문이나 모델이 바뀌어 처음부터 번역합니다" :
+                    done > 0 ? $"{model}   ·   저장한 {done:N0}줄부터 이어서 번역합니다" : $"{model} 한국어 번역을 시작합니다",
+                    offset + (int)((100d - offset) * done / rows.Length));
                 var track = new TranslationProgress(progress);
-                var translations = await Task.Run(() => RunSpeech(job with { TranslateLines = rows, LinkedFile = linkedFile }, track, ct), ct);
-                ct.ThrowIfCancellationRequested();
+                var translations = await Task.Run(() => RunSpeech(translation with { Resume = resume }, track, ct), ct);
+                await run.Continue(ct);
                 if (!SameTimes(rows, translations))
                     throw new IOException("자막 줄 수 또는 표시 시각이 일치하지 않아 번역 결과를 적용하지 않았습니다.");
-                SaveTrack(translations, "한국어 번역 · " + model, "ko", track.OriginalCount);
+                if (ticket != null)
+                {
+                    var check = await Task.Run(() => Subs.Read(original), ct);
+                    await run.Continue(ct);
+                    if (!SameTimes(rows, check) || !rows.Select(c => c.Text.Trim().ReplaceLineEndings("\n"))
+                        .SequenceEqual(check.Select(c => c.Text.Trim().ReplaceLineEndings("\n"))))
+                        throw new IOException("작업 중 원문이 변경됐습니다. 원문을 확인한 뒤 다시 시도하세요.");
+                }
+                var edited = await Task.Run(() => glossary.Apply(rows, translations, ct), ct);
+                await run.Continue(ct);
+                SaveTrack(translations, "한국어 번역 · " + model, "ko", track.OriginalCount, edited.Copy, edited.Changed);
                 message = $"한국어 자막 {rows.Length:N0}줄을 저장했습니다.";
+                if (edited.Changed > 0) message += $" 사전 적용본도 만들었습니다. ({edited.Changed:N0}줄)";
                 if (track.OriginalCount > 0)
                 {
                     message += $" 원문이 남은 {track.OriginalCount:N0}줄을 확인해 주세요.";
@@ -390,6 +484,7 @@ public sealed class CaptionTasks
         }
         finally
         {
+            gate = null;
             cancel = null;
             CurrentKey = "";
             Label = "";
@@ -399,7 +494,12 @@ public sealed class CaptionTasks
                 if (ticket != null)
                 {
                     if (state is not (CaptionState.Saved or CaptionState.Review)) db.SaveRequest(ticket.Key, null);
-                    FinishTicket(ticket, state, message);
+                    string detail = message;
+                    if (state is CaptionState.Saved or CaptionState.Review && pace.Speed.Length > 0)
+                        detail += "   ·   " + pace.Speed;
+                    else if (state is CaptionState.Stopped or CaptionState.Failed && db.SavedLines(ticket.Key).Done is > 0 and var n)
+                        detail += $"   ·   {n:N0}줄부터 다시 시도 가능";
+                    FinishTicket(ticket, state, detail);
                 }
                 Changed?.Invoke();
                 if (ticket == null || saved || state != CaptionState.Skipped)

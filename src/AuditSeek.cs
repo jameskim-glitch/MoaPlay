@@ -288,6 +288,16 @@ public static partial class UiAudit
         bubble.Measure(size);
         bubble.Arrange(new Rect(size));
         Snap(bubble, "43-seek-tip");
+        await Until(() => window.CachedPreviews >= 4, "one decode warms adjacent timeline samples", 6000);
+        int requests = window.PreviewDecodes;
+        SeekPointer(window, "move", .62 + .105 / duration);
+        Check(window.thumbImage.Source != null && window.PreviewDecodes == requests &&
+            window.PresentedFrame == window.RequestedFrame, "nearby hover is an exact in-memory hit");
+        for (int i = 0; i < 40; i++) SeekPointer(window, "move", .12 + i * .007);
+        await Until(() => window.thumbImage.Source != null && window.PresentedFrame == window.RequestedFrame,
+            "rapid motion coalesces to the last requested frame", 6000);
+        Check(window.PreviewDecodes <= requests + 2 && p.Time < .12 && p.Paused,
+            "bounded decode starts with no changes to playback");
         window.HideSeekPreview();
         SeekPointer(window, "move", .62);
         Check(ReferenceEquals(frame, window.thumbImage.Source), "same preview uses memory cache");

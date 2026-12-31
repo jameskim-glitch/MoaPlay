@@ -91,11 +91,14 @@ public partial class Shell : FrameWindow
         Nav(Section.Bookmarks, "북마크", "bookmark");
         Nav(Section.Rated, "별점 준 영상", "star");
         Nav(Section.Captioned, "자막 있는 영상", "cc");
+        AddTool("스마트 재생목록", "playlist", OpenSmartLists);
         var sideDivider = nav.Put(Rule().Space(10, 18, 10, 17));
         var browseLabel = nav.Put(Txt("찾아보기", 12, Dim, true).Space(12, 0, 0, 10));
         IndexButton("배우", "person");
         IndexButton("태그", "tag");
         IndexButton("폴더", "folder");
+        AddTool("대사 검색", "search", SearchDialogue);
+        AddTool("중복 영상 검사", "copies", FindDuplicates);
         Nav(Section.Offline, "연결 끊긴 영상", "alert");
         void ArrangeNavigation()
         {
@@ -109,11 +112,12 @@ public partial class Shell : FrameWindow
             sideHeader.Margin = compact ? new(12, 3, 0, 5) : new(12, 6, 0, 11);
             sideDivider.Margin = compact ? new(10, 8, 10, 8) : new(10, 18, 10, 17);
             browseLabel.Margin = new(12, 0, 0, compact ? 6 : 10);
-            double row = compact ? Math.Clamp(Math.Floor((space - 75) / count) - 2, 29, 41) : 41;
+            double gap = compact ? space < 72 + 28 * count ? 0 : 2 : 3;
+            double row = compact ? Math.Clamp(Math.Floor((space - 72) / count) - gap, 24, 41) : 41;
             foreach (var entry in nav.Children.OfType<Button>())
             {
                 entry.Height = row;
-                entry.Margin = new(0, 0, 0, compact ? 2 : 3);
+                entry.Margin = new(0, 0, 0, gap);
             }
         }
         navigationArea.SizeChanged += (_, _) => ArrangeNavigation();
@@ -211,7 +215,7 @@ public partial class Shell : FrameWindow
                 return;
             }
             if ((Jobs.Busy || CatalogJobs.Busy || importing != null) && !Sheet.Confirm(this, "진행 중인 작업 중지",
-                Jobs.InBatch ? $"진행 중인 작업을 중지하고 종료할까요? 남은 자막 작업 {Jobs.Remaining:N0}개는 다음 실행 때 작업 목록에서 이어갈 수 있습니다. 현재 인식 또는 번역 중인 단계는 처음부터 다시 처리합니다."
+                Jobs.InBatch ? $"진행 중인 작업을 중지하고 종료할까요? 남은 자막 작업 {Jobs.Remaining:N0}개는 다음 실행 때 작업 목록에서 이어갈 수 있습니다. 번역은 50줄마다 저장합니다. 완료하지 않은 음성 인식은 처음부터 다시 처리합니다."
                     : "현재 작업을 중지하고 모아플레이를 종료할까요? 이미 저장한 자막과 작품 정보는 유지됩니다.", "중지 후 종료"))
             {
                 e.Cancel = true;
@@ -271,6 +275,12 @@ public partial class Shell : FrameWindow
         b.Padding = new(12, 0, 12, 0);
         indexBtns[text] = b;
     }
+    void AddTool(string text, string icon, Action action)
+    {
+        var b = nav.Put(ActionBtn(icon, text, action, "ghost", 41).Space(0, 0, 0, 3));
+        b.HorizontalContentAlignment = HorizontalAlignment.Left;
+        b.Padding = new(12, 0, 12, 0);
+    }
     Border BuildFilters()
     {
         var form = GridOf("1.4* 1.3* * 1.1*", "a a");
@@ -326,6 +336,12 @@ public partial class Shell : FrameWindow
     {
         if (HasPrompt) return;
         if (CaptionShortcut(e.Key, Keyboard.Modifiers)) { e.Handled = true; return; }
+        if (e.Key == Key.F && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) SearchDialogue();
+            return;
+        }
         if (Keyboard.Modifiers == ModifierKeys.Control)
         {
             if (e.Key == Key.F)
@@ -396,6 +412,8 @@ public partial class Shell : FrameWindow
     internal void ClearFilters()
     {
         suppress = true;
+        if (activeSmart != null) Sort.SelectedIndex = Pref.Sort;
+        activeSmart = null;
         QueryBox.Clear();
         ActorBox.Clear();
         TagBox.Clear();
@@ -469,7 +487,7 @@ public partial class Shell : FrameWindow
         jobInfo.ShowIf(active);
         stop.ShowIf(active);
         if (Jobs.Busy && importing == null)
-            jobInfo.Text = Jobs.Label;
+            jobInfo.Text = Jobs.Held ? "자막 작업 일시정지   ·   작업 목록에서 계속할 수 있습니다." : Jobs.Label;
         else if (CatalogJobs.Busy && importing == null)
             jobInfo.Text = CatalogJobs.Status;
         stop.ToolTip = importing != null ? "스캔 중지" : Jobs.InBatch ? "일괄 자막 작업 중지" : Jobs.Busy ? "자막 작업 중지" : "작품 조회 중지";

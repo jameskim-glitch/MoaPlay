@@ -41,10 +41,12 @@ public partial class Viewer
         Keys("0 ~ 9   /   Ctrl+G", "0~90% 지점 이동  /  시각 입력");
         Keys("Backspace", "직전 위치로 복귀. 다시 누르면 두 위치를 오갑니다.");
         Keys("Home   /   End", "처음 또는 마지막 장면으로 이동");
+        Keys("Ctrl+PageUp / Down", "스마트 재생목록의 이전 영상 / 다음 영상");
         Heading("화면과 자막");
         Keys("F   /   F11   ·   Esc", "전체 화면 전환  ·  드래그 취소 또는 돌아가기");
         Keys("[   /   ]   ·   ↑   /   ↓", "재생 속도 조절  ·  볼륨 조절  (M으로 음소거)");
         Keys("V   /   C   /   Ctrl+S", "자막 표시 전환  /  자막 작업실  /  편집 사본 저장");
+        Keys("Ctrl+F   /   Ctrl+N", "대사 검색  /  음량 자동 평준화 전환");
         Keys("I   /   F1", "작품 정보 열기  /  이 단축키 안내 열기");
         w.Body.Put(Txt("재생바를 오른쪽 클릭하면 그 위치를 바로 저장할 수 있습니다.", 12.5, Dim, false, true).Space(0, 11));
         w.Option("닫기", null, true).IsDefault = true;

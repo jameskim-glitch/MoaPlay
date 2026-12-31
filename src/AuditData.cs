@@ -173,7 +173,11 @@ public static partial class UiAudit
                 Check(db.Book.Edits.Count == 1 && File.Exists(Artwork.PathFor(localKey)) && db.Items.Single().Tags.Single() == "소장" &&
                     db.Items.Single().Title == "직접 쓴 제목", "manual edits unchanged");
                 Unchanged("FANZA cleanup");
+                db.Settings.SmartLists = [new(Guid.NewGuid().ToString("N"), "예전 폴더", new Filter(Folder: db.Settings.Folders[0]))];
+                db.Settings.TranslationTerms = [new("先輩", "선배")];
                 result = DataCleanup.Apply(db, new DataInventory(db), Cleanup.Library, "", false);
+                Check(db.Settings.SmartLists.Count == 0 && db.Settings.TranslationTerms.Count == 1,
+                    "library reset clears saved filter paths and retains personal dictionary");
                 Check(result.Verified && db.Items.Count == 0 && db.Settings.Folders.Count == 0 &&
                     db.Book.Edits.Count == 0 && db.Settings.Volume == 37 && !db.Settings.AutoCatalog, "library only reset, keep settings and detach folders");
                 Check(File.Exists(used) && File.Exists(restore) && File.Exists(export) && File.Exists(rescue), "library reset keeps captions and all backups");

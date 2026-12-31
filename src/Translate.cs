@@ -41,15 +41,21 @@ public static class Translate
         return $"<|im_start|>user\nTranslate the following {source} {kind} into Korean:\n{phrase} <ko><|im_end|>\n<|im_start|>assistant\n";
     }
 
-    public static async Task<List<Cue>> Korean(IReadOnlyList<Cue> input, string lang, bool cpu, Action<SpeechStatus> progress,
+    internal static async Task<List<Cue>> Korean(IReadOnlyList<Cue> input, string lang, bool cpu, Action<SpeechStatus> progress,
         CancellationToken ct, TranslationMode mode = TranslationMode.Dialogue, int contextRadius = 2,
-        string? linkedFile = null, Cue[]? leading = null, Cue[]? trailing = null, DialogueContext[]? selectedContext = null)
+        string? linkedFile = null, Cue[]? leading = null, Cue[]? trailing = null, DialogueContext[]? selectedContext = null,
+        TranslationJournal? journal = null, Action? ready = null)
     {
         if (input.Count == 0)
             throw new InvalidDataException("번역할 대사가 없습니다.");
         if (mode != TranslationMode.Catalog && !CaptionModels.Supports(mode, lang))
             throw new InvalidDataException("선택한 번역 모델의 원본 언어를 확인하세요. ANIS는 일본어 자막만 지원합니다.");
         string name = CaptionModels.Name(mode);
+        if (journal?.Done == input.Count)
+        {
+            progress(new(100, "저장한 번역을 확인하고 있습니다", input.Count, Untranslated: journal.Flags, Saved: input.Count));
+            return journal.Prefix;
+        }
         string file;
         if (CaptionModels.Linked(mode))
         {
@@ -64,7 +70,10 @@ public static class Translate
             file = model.FileName;
         }
         string source = lang switch { "en" => "English", "zh" => "Chinese", _ => "Japanese" };
-        progress(new(1, $"{name} 한국어 번역 모델을 준비하고 있습니다"));
+        int saved = journal?.Done ?? 0;
+        progress(new(Math.Max(1, (int)(saved * 100d / input.Count)), $"{name} 한국어 번역 모델을 준비하고 있습니다",
+            saved, Untranslated: journal?.Flags ?? 0, Saved: saved));
+        ready?.Invoke();
         NativeLibraryConfig.LLama.WithLogCallback((level, message) => { });
         NativeLibraryConfig.All.WithCuda(false).WithVulkan(!cpu).WithAutoFallback(true);
         // The worker's working directory is Engine, even for Unicode installation paths.
@@ -75,6 +84,7 @@ public static class Translate
 
         async Task<string> Infer(string piece, DialogueContext context, bool retry)
         {
+            ready?.Invoke();
             ct.ThrowIfCancellationRequested();
             using var sampling = new GreedySamplingPipeline();
             var config = new InferenceParams
@@ -87,17 +97,19 @@ public static class Translate
             string prompt = Prompt(piece, source, mode, context, retry);
             await foreach (string token in executor.InferAsync(prompt, config, ct))
             {
+                ready?.Invoke();
                 buffer.Append(token);
                 if (buffer.Length > Math.Max(piece.Length * 6 + 30, 128)) return "";
             }
             return Output(buffer.ToString());
         }
-        return await Lines(input, lang, mode, Infer, progress, ct, contextRadius, leading, trailing, selectedContext);
+        return await Lines(input, lang, mode, Infer, progress, ct, contextRadius, leading, trailing, selectedContext, journal, ready);
     }
 
     internal static async Task<List<Cue>> Lines(IReadOnlyList<Cue> input, string lang, TranslationMode mode,
         Func<string, DialogueContext, bool, Task<string>> infer, Action<SpeechStatus> progress, CancellationToken ct,
-        int contextRadius = 2, Cue[]? leading = null, Cue[]? trailing = null, DialogueContext[]? selectedContext = null)
+        int contextRadius = 2, Cue[]? leading = null, Cue[]? trailing = null, DialogueContext[]? selectedContext = null,
+        TranslationJournal? journal = null, Action? ready = null)
     {
         // A selection can contain unrelated lines from different scenes. Only
         // their actual neighbours in the full original may enter the prompt.
@@ -106,7 +118,8 @@ public static class Translate
             throw new InvalidDataException("선택한 자막과 앞뒤 대사 정보가 일치하지 않습니다.");
         var memo = new Dictionary<(string Text, DialogueContext Context), (string Output, bool Original)>();
         var result = new List<Cue>(input.Count);
-        int flags = 0;
+        if (journal != null) result.AddRange(journal.Prefix);
+        int flags = journal?.Flags ?? 0;
         bool catalog = mode == TranslationMode.Catalog;
         bool context = CaptionModels.Surround(mode) && contextRadius > 0;
 
@@ -130,12 +143,15 @@ public static class Translate
         {
             if (preserved) flags++;
             result.Add(row with { Text = text });
+            journal?.Save(result, flags);
             progress(new(Math.Max(1, (int)(result.Count * 100d / input.Count)),
-                $"한국어 번역 중   ·   {result.Count:N0} / {input.Count:N0}줄", result.Count, Untranslated: flags));
+                $"한국어 번역 중   ·   {result.Count:N0} / {input.Count:N0}줄", result.Count,
+                Untranslated: flags, Saved: journal?.Done ?? 0));
         }
 
-        for (int i = 0; i < input.Count; i++)
+        for (int i = result.Count; i < input.Count; i++)
         {
+            ready?.Invoke();
             ct.ThrowIfCancellationRequested();
             var row = input[i];
             string text = Clean(row.Text);
@@ -144,7 +160,8 @@ public static class Translate
                 Add(row, row.Text);
                 continue;
             }
-            if (selectedContext == null && mode == TranslationMode.Dialogue && i + 1 < input.Count && Adjacent(row, input[i + 1], .9))
+            if (selectedContext == null && mode == TranslationMode.Dialogue && i + 1 < input.Count &&
+                (journal == null || (i + 1) % TranslationJournal.Block != 0) && Adjacent(row, input[i + 1], .9))
             {
                 var next = input[i + 1];
                 string other = Clean(next.Text);
@@ -190,7 +207,7 @@ public static class Translate
             else Add(row, catalog || speakers || original ? translated : Wrap(translated), original);
         }
         progress(new(100, flags > 0 ? $"번역 완료   ·   원문이 남은 구간 {flags}개" : "한국어 번역 완료",
-            result.Count, Untranslated: flags));
+            result.Count, Untranslated: flags, Saved: journal?.Done ?? 0));
         return result;
     }
 }

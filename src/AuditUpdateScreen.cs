@@ -41,14 +41,14 @@ public static partial class UiAudit
         var settings = View("설정 및 백업")!;
         int beforeNotes = server.Requests;
         Schedule(() => Press(Children<Button>(settings).Single(b => b.Content?.ToString() == "현재 버전 변경 내역")));
-        await Until(() => View($"{UpdateFeed.Installed} 변경 내역") is { } v && Has(v, "번역 검수"), "installed notes available offline");
+        await Until(() => View($"{UpdateFeed.Installed} 변경 내역") is { } v && Has(v, "50줄마다") && Has(v, "번역 검수"), "installed notes available offline");
         View($"{UpdateFeed.Installed} 변경 내역")!.Close();
         Check(beforeNotes == server.Requests, "local notes do not check for updates");
         Check(Children<Button>(settings).Any(b => b.ToolTip?.ToString() == "업데이트 확인"), "manual entry point visible");
         Schedule(() => shell.OpenUpdates(settings, feed, root));
         await Until(() => View("앱 업데이트") is { } w && Has(w, "최신 버전을"), "already up to date");
         var dialog = View("앱 업데이트")!;
-        Check(Has(dialog, "새 자막 저장 및 적용") && !Has(dialog, "재생 목록 정렬 개선"), "installed notes match the running build");
+        Check(Has(dialog, "스마트 재생목록") && !Has(dialog, "재생 목록 정렬 개선"), "installed notes match the running build");
         Snap(dialog, "app-update");
         var auto = Children<CheckBox>(dialog).Single();
         auto.IsChecked = false;
@@ -57,7 +57,7 @@ public static partial class UiAudit
         server.Offline = true;
         Press(Command(dialog, "다시 확인"));
         await Until(() => Has(dialog, "연결할 수 없습니다"), "manual offline error");
-        Check(Has(dialog, "새 자막 저장 및 적용"), "current notes stay visible after failed check");
+        Check(Has(dialog, "개인 번역 사전"), "current notes stay visible after failed check");
         server.Offline = false;
         server.Version = future;
         File.WriteAllText(Path.Combine(root, "MoaPlay.exe"), "old executable");
