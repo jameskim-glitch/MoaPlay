@@ -173,6 +173,11 @@ public partial class Viewer
             return false;
         double origin = pendingSeek ?? engine.Time;
         double target = Math.Clamp(seconds, 0, Movie.Duration > 0 ? Movie.Duration : double.MaxValue);
+        if (clipEnd is double stop && sceneSession && (target < start || target > stop))
+        {
+            target = Math.Clamp(target, start, Math.Max(start, stop));
+            Tell("장면 범위 안에서 이동합니다. 전체 영상은 연속 재생을 해제한 뒤 탐색하세요.");
+        }
         HideSeekPreview();
         if (loopStart is double a && loopEnd is double b && (target < a - .001 || target >= b))
             ClearLoop(false);

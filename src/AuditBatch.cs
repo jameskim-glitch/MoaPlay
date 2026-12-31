@@ -56,10 +56,18 @@ public static partial class UiAudit
                 var info = new FileInfo(path);
                 var m = new Movie
                 {
-                    FilePath = path, Title = title, Size = info.Length, Stamp = info.LastWriteTimeUtc.Ticks,
-                    Cover = cover, CoverStamp = File.GetLastWriteTimeUtc(cover).Ticks, Duration = 12,
-                    Actors = people[i % people.Length].Split(", "), Tags = i % 2 == 0 ? ["여행", "하늘"] : ["다큐멘터리"],
-                    Rating = i % 5 + 1, Favorite = i % 3 == 0, Plays = i % 3 == 0 ? 0 : i + 2,
+                    FilePath = path,
+                    Title = title,
+                    Size = info.Length,
+                    Stamp = info.LastWriteTimeUtc.Ticks,
+                    Cover = cover,
+                    CoverStamp = File.GetLastWriteTimeUtc(cover).Ticks,
+                    Duration = 12,
+                    Actors = people[i % people.Length].Split(", "),
+                    Tags = i % 2 == 0 ? ["여행", "하늘"] : ["다큐멘터리"],
+                    Rating = i % 5 + 1,
+                    Favorite = i % 3 == 0,
+                    Plays = i % 3 == 0 ? 0 : i + 2,
                     Added = DateTime.UtcNow.AddDays(-i)
                 };
                 if (i == 0) m.Bookmarks = [new(.5, null, "출발"), new(2, 3.8, "풍경")];
@@ -244,6 +252,18 @@ public static partial class UiAudit
         j.Enqueue([m[10]], full);
         await j.Completion;
         Check(j.Items.Single().State == CaptionState.Review && m[10].Tracks.Last().Label.Contains("원문 잔여"), "incomplete translations ask for review");
+        var waiting = j.Items.Single();
+        Check(waiting.Outcome is { HasReview: true, Waiting.Length: 0 }, "worker count without row numbers stays visible under review");
+        var history = await OpenTestSheet(shell, "자막 작업 기록", shell.ReportList);
+        Children<ComboBox>(history.Body).First().SelectedIndex = 1;
+        Children<TextBox>(history.Body).First().Text = m[10].DisplayTitle;
+        history.UpdateLayout();
+        Press(BatchButton(history, "검수 완료"));
+        Check(waiting is { State: CaptionState.Saved, Status: "검수 완료", Outcome.Reviewed: true } &&
+            !j.Summary.Contains("검수 대기") && shell.Db.Reports(m[10].Key).Single(r => r.Id == waiting.Outcome.Id).Reviewed,
+            "history approval also clears the live queue and preserves its count");
+        history.Close();
+        await Until(() => !shell.HasPrompt, "close updated history");
         j.Enqueue([m[10]], JapaneseBatch);
         await j.Completion;
         Check(calls == 4, "review results remain eligible for full recognition");

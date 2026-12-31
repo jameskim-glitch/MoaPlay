@@ -12,7 +12,8 @@ internal sealed record BatchOptions(string Language, bool Cpu, bool Detect, int 
         && (Plan == null || Plan.Valid(Translation, Language, Korean, TranslateOnly))
         && Audio is >= -1 and <= 255 && (!TranslateOnly || Korean) && (!Korean || CaptionModels.Supports(Translation, Language));
     internal SpeechJob Job(string path) => new(path, Language, Cpu, Detect: Detect, Audio: Audio,
-        Recognition: Recognition, Translation: Translation, ContextRadius: ContextRadius) { Plan = Plan };
+        Recognition: Recognition, Translation: Translation, ContextRadius: ContextRadius)
+    { Plan = Plan };
     internal string LanguageName => Speech.LanguageLabels[Array.IndexOf(Speech.Languages, Language)];
     internal string Description => LanguageName + (TranslateOnly ? " 자막 → 한국어" : Korean ? " 음성 → 원문 + 한국어" : " 음성 → 원문") +
         (Korean ? " · " + CaptionModels.Name(Translation) : "") + (Plan?.Second != null ? " + 부분 재번역" : "");
@@ -118,13 +119,20 @@ internal sealed class CaptionTicket(CaptionRequest request, string title) : INot
         request.ResumeTranslation ? "저장한 원문부터 번역 계속" : request.Options.Description;
     public string Status => State switch
     {
-        CaptionState.Running => "진행 중", CaptionState.Saved => "완료", CaptionState.Review => "검수 대기",
-        CaptionState.Failed => "실패", CaptionState.Skipped => "건너뜀", CaptionState.Stopped => "중지", _ => "대기"
+        CaptionState.Running => "진행 중",
+        CaptionState.Saved => Outcome.Reviewed ? "검수 완료" : "완료",
+        CaptionState.Review => "검수 대기",
+        CaptionState.Failed => "실패",
+        CaptionState.Skipped => "건너뜀",
+        CaptionState.Stopped => "중지",
+        _ => "대기"
     };
     public string Color => State switch
     {
         CaptionState.Running or CaptionState.Saved => Ui.Green,
-        CaptionState.Review => Ui.Amber, CaptionState.Failed => Ui.Rose, _ => Ui.Soft
+        CaptionState.Review => Ui.Amber,
+        CaptionState.Failed => Ui.Rose,
+        _ => Ui.Soft
     };
     internal void Set(CaptionState state, string text)
     {

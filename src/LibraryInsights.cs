@@ -47,7 +47,7 @@ internal sealed class LibraryInsights
             if (double.IsFinite(m.Duration)) data.Duration += Math.Max(0, m.Duration);
             data.Bytes += Math.Max(0, m.Size);
             data.Plays += Math.Max(0, m.Plays);
-            int watched = m.Plays > 0 ? 1 : 0;
+            int watched = m.ViewingState != WatchState.Unseen ? 1 : 0;
             data.Played += watched;
             bool present = false, korean = false;
             foreach (var t in m.Tracks.Append(new("", m.Subtitle)).DistinctBy(t => t.File, StringComparer.OrdinalIgnoreCase))
@@ -80,7 +80,7 @@ internal sealed class LibraryInsights
         foreach (var entry in Connected)
         {
             var movie = entry.Film;
-            if (movie.Rating is 1 or 2 || onlyNew && movie.Plays > 0) continue;
+            if (movie.Rating is 1 or 2 || onlyNew && movie.ViewingState != WatchState.Unseen) continue;
             double own = Preference(movie);
             // A film must not be its own evidence. Limit large casts and tag clouds to two matches each.
             (double value, string best) Best(LibraryFact[] facts)
@@ -97,7 +97,7 @@ internal sealed class LibraryInsights
             if (score <= 0 && mode != 0) continue;
             var reason = string.Join("   ·   ", new[] { person.best == "" ? "" : "배우  " + person.best,
                 tag.best == "" ? "" : "태그  " + tag.best }.Where(t => t != ""));
-            results.Add(new(entry, score * (movie.Plays == 0 ? 1.25 : 1), reason.Length == 0 ? "최근 추가" : reason));
+            results.Add(new(entry, score * (movie.ViewingState == WatchState.Unseen ? 1.25 : 1), reason.Length == 0 ? "최근 추가" : reason));
         }
         return [.. results.OrderByDescending(x => x.Score).ThenByDescending(x => x.Entry.Film.Added)];
     }

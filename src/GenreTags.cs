@@ -7,18 +7,19 @@ internal sealed class TagGroup(string name)
     public string Name { get; } = name;
     public readonly List<string> Local = [];
     public readonly List<GenreTag> Genres = [];
+    public IEnumerable<string> Sources => Local.Select(TagCatalog.Manual).Concat(Genres.Select(g => g.Key));
     public IEnumerable<string> Aliases => Local.Concat(Genres.Select(g => g.Original)).Prepend(Name);
 }
 public sealed partial class Movie
 {
     public string[] HiddenGenres { get; set; } = [];
     internal IReadOnlyDictionary<string, string>? GenreNames;
-    readonly record struct TagKey(string[] Tags, string[] Hidden, GenreTag[]? Online, IReadOnlyDictionary<string, string>? Terms);
+    readonly record struct TagKey(string[] Tags, string[] Hidden, GenreTag[]? Online, IReadOnlyDictionary<string, string>? Terms, TagCatalog? Styles);
     TagKey lastTags;
     TagGroup[]? tagCache;
     internal TagGroup[] LinkedTags()
     {
-        var key = new TagKey(Tags, HiddenGenres, Online?.Genres, GenreNames);
+        var key = new TagKey(Tags, HiddenGenres, Online?.Genres, GenreNames, Options?.Tags);
         if (tagCache != null && key == lastTags)
             return tagCache;
         var groups = new Dictionary<string, TagGroup>(StringComparer.Ordinal);
@@ -37,9 +38,12 @@ public sealed partial class Movie
             return value;
         }
         foreach (var local in Tags)
-            Group(translated.GetValueOrDefault(GenreTerms.Key(local)) ?? local).Local.Add(local);
+        {
+            var display = translated.GetValueOrDefault(GenreTerms.Key(local)) ?? local;
+            Group(Options?.Tags.Label(TagCatalog.Manual(local), display) ?? display).Local.Add(local);
+        }
         foreach (var genre in active)
-            Group(genre.Display(GenreNames)).Genres.Add(genre);
+            Group(Options?.Tags.Label(genre.Key, genre.Display(GenreNames)) ?? genre.Display(GenreNames)).Genres.Add(genre);
         lastTags = key;
         return tagCache = groups.Values.ToArray();
     }
@@ -76,7 +80,7 @@ public sealed partial class Movie
         }
         foreach (var name in desired.Values)
         {
-            var restored = (Online?.Genres ?? []).Where(g => GenreTerms.Key(g.Display(GenreNames)) == GenreTerms.Key(name)).ToArray();
+            var restored = (Online?.Genres ?? []).Where(g => GenreTerms.Key(Options?.Tags.Label(g.Key, g.Display(GenreNames)) ?? g.Display(GenreNames)) == GenreTerms.Key(name) && HiddenGenres.Contains(g.Key)).ToArray();
             foreach (var g in restored)
                 hidden.Remove(g.Key);
             if (restored.Length == 0)
@@ -111,13 +115,6 @@ public sealed partial class Library
                 next[pair.Key] = pair.Value;
         }
         CheckTerms(next);
-        Settings.GenreNames = next;
-        try
-        {
-            SaveSettings();
-        }
-        catch { Settings.GenreNames = old; throw; }
-        foreach (var item in Items)
-            item.GenreNames = next;
+        ChangeTagSettings(next, Settings.Tags);
     }
 }

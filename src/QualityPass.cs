@@ -22,10 +22,13 @@ internal sealed record CaptionReport(string Id, DateTime Created, CaptionRequest
     public string[] Models { get; init; } = [];
     public Dictionary<TranslationMode, string> Settings { get; init; } = [];
     internal string MovieKey => Request.Key;
-    internal bool HasReview => !Reviewed && Waiting.Length != 0 && State is CaptionState.Saved or CaptionState.Review;
+    // Older workers can report untranslated segments without a line map.
+    internal bool HasReview => !Reviewed && (State == CaptionState.Review || State == CaptionState.Saved && Waiting.Length != 0);
     internal string Label => State switch
     {
-        CaptionState.Failed => "실패", CaptionState.Stopped => "중지", CaptionState.Skipped => "건너뜀",
+        CaptionState.Failed => "실패",
+        CaptionState.Stopped => "중지",
+        CaptionState.Skipped => "건너뜀",
         _ => Reviewed ? "검수 완료" : HasReview ? "검수 대기" : "완료"
     };
 }
@@ -67,8 +70,14 @@ public sealed partial class CaptionTasks
     internal static SpeechJob Sparse(SpeechJob basis, Cue[] source, int[] indices, TranslationMode mode, string? link) =>
         basis with
         {
-            TranslateLines = indices.Select(i => source[i]).ToArray(), Translation = mode, LinkedFile = link,
-            Leading = null, Trailing = null, Resume = null, AudioResume = null, Plan = null,
+            TranslateLines = indices.Select(i => source[i]).ToArray(),
+            Translation = mode,
+            LinkedFile = link,
+            Leading = null,
+            Trailing = null,
+            Resume = null,
+            AudioResume = null,
+            Plan = null,
             SelectedContext = indices.Select(i => CaptionModels.Surround(mode)
                 ? CaptionTranslation.Surrounding(source, i, basis.ContextRadius) : DialogueContext.Empty).ToArray()
         };

@@ -98,7 +98,9 @@ internal sealed partial class ReviewDraft
         if (Count == 0 && decisions == null) throw new InvalidDataException("바꿀 번역을 한 줄 이상 골라 주세요.");
         if (movie.Key != movieKey || movie.FilePath != moviePath || db.FindMovie(movieKey) != movie ||
             movie.Subtitle != playing || !File.Exists(SourcePath) || !File.Exists(CurrentPath) ||
-            !Subs.Read(SourcePath).SequenceEqual(Source) || !Subs.Read(CurrentPath).SequenceEqual(Current))
+            !Subs.Read(SourcePath).SequenceEqual(Source) || !Subs.Read(CurrentPath).SequenceEqual(Current) ||
+            ReviewPath.Length != 0 && (!File.Exists(ReviewPath) || !CaptionRequest.HasSource(movie, ReviewPath) ||
+                ReviewIdentity.Content(Source, Subs.Read(ReviewPath)) != OriginStamp))
             throw new InvalidDataException("검수 중에 영상 또는 자막이 바뀌었습니다. 원문과 번역을 다시 열어 주세요.");
         if (Count == 0)
         {

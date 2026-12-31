@@ -63,7 +63,7 @@ public static class Archive
             throw new InvalidDataException("지원하는 형식의 백업이 아닙니다.");
         Library.CheckTerms(backup.Settings.GenreNames);
         _ = new TranslationTerms(backup.Settings.TranslationTerms);
-        SmartList.Validate(backup.Settings.SmartLists);
+        backup.Settings.CheckLists();
         if (backup.People == null)
             throw new InvalidDataException("배우 정보가 올바르지 않습니다.");
         backup.People.Check();
@@ -142,9 +142,12 @@ public static class Archive
                 || !Regex.IsMatch(m.Cover, @"\.(jpg|jpeg|png)$", RegexOptions.IgnoreCase)))
                 m.Cover = "";
             m.Subtitle = LoadTrack(m.Subtitle);
-            m.Tracks = m.Tracks.Select(t => t with { File = LoadTrack(t.File),
+            m.Tracks = m.Tracks.Select(t => t with
+            {
+                File = LoadTrack(t.File),
                 SourceFile = t.SourceFile == null ? null : LoadTrack(t.SourceFile),
-                GlossaryPair = Guid.TryParseExact(t.GlossaryPair, "N", out _) ? t.GlossaryPair : null }).ToList();
+                GlossaryPair = Guid.TryParseExact(t.GlossaryPair, "N", out _) ? t.GlossaryPair : null
+            }).ToList();
         }
         LoadArtwork(backup.People.Photos());
         if (backup.Settings.Folders.Any(f => !Path.IsPathFullyQualified(f)))

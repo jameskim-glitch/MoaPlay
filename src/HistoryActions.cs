@@ -69,6 +69,8 @@ public partial class Shell
     }
     internal static string HistoryNotice(WatchChange change, int count) => change switch
     {
+        WatchChange.Finish => $"{count:N0}편을 시청 완료로 표시했습니다. 재생수는 그대로입니다.",
+        WatchChange.Unseen => $"{count:N0}편을 안 본 영상으로 표시했습니다. 재생수는 그대로입니다.",
         WatchChange.Hide => $"{count:N0}편을 이어보기에서만 숨겼습니다. 시청 기록에서 다시 표시할 수 있습니다.",
         WatchChange.Show => $"{count:N0}편을 이어보기에 다시 표시했습니다.",
         _ => $"{count:N0}편의 시청 기록을 삭제했습니다. 영상은 보관함에 그대로 있습니다."

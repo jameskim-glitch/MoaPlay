@@ -41,7 +41,7 @@ public partial class Shell
             after = () =>
             {
                 OpenMovie(movie, true);
-                if (PlayerWindow is { } viewer && viewer.Movie == movie) viewer.OpenReport(path, record);
+                if (PlayerWindow is { } viewer && viewer.Movie == movie) viewer.OpenReport(path, record, review: record == null || record.HasReview);
             };
             w.Finish();
         }
@@ -64,15 +64,22 @@ public partial class Shell
                 14, Soft, false, true).Space(0, 11)).LineHeight = 23;
             if (row.Detail.Length > 0) d.Body.Put(Txt(row.Detail, 14, Amber, false, true).Space(0, 10));
             List<string> info = [];
-            foreach (var line in row.Waiting)
+            foreach (var line in row.Reviewed ? [] : row.Waiting)
                 info.Add($"{line.Index + 1:N0}번    {SubtitleChecks.Describe(line.Issue)}  {line.Note}");
             foreach (var change in row.Repairs)
                 info.Add($"{change.Index + 1:N0}번    {change.Why}\n{(change.Previous == "" ? "자막 없음" : change.Previous)}  →  {change.Current}");
             foreach (var item in row.Candidates)
                 info.Add($"{item.Index + 1:N0}번    {CaptionModels.Name(item.Model)}   ·   {item.Why}\n{item.Text}");
             if (info.Count != 0)
-                d.Body.Put(new ListBox { ItemsSource = info, Background = Paint(Bg), BorderThickness = new(0),
-                    Foreground = Paint(Soft), MaxHeight = 315, ItemContainerStyle = (Style)Application.Current.FindResource("CaptionRow") }.Space(0, 14));
+                d.Body.Put(new ListBox
+                {
+                    ItemsSource = info,
+                    Background = Paint(Bg),
+                    BorderThickness = new(0),
+                    Foreground = Paint(Soft),
+                    MaxHeight = 315,
+                    ItemContainerStyle = (Style)Application.Current.FindResource("CaptionRow")
+                }.Space(0, 14));
             d.Option("닫기");
             if (row.Track != "") d.Option(row.Track == row.First && row.Request.Primary != null ? "최초 번역 열기" : "자막 열기", d.Finish, true);
             if (d.ShowForm()) Open(row.MovieKey, row.Track, row);
@@ -83,8 +90,11 @@ public partial class Shell
             totals.Text = $"기록 {reports.Count:N0}    검수 대기 {reports.Count(r => r.HasReview):N0}    초안 {drafts.Count:N0}";
             var recent = reports.Where(r => Matches(r.Title) && (filter.SelectedIndex switch
             {
-                1 => r.HasReview, 2 => r.State is CaptionState.Failed or CaptionState.Stopped,
-                3 => r.Label is "완료" or "검수 완료", 4 => false, _ => true
+                1 => r.HasReview,
+                2 => r.State is CaptionState.Failed or CaptionState.Stopped,
+                3 => r.Label is "완료" or "검수 완료",
+                4 => false,
+                _ => true
             })).ToList();
             int count = recent.Count;
             if (filter.SelectedIndex == 4)
@@ -132,16 +142,18 @@ public partial class Shell
                 }
                 else if (entry.Track != "")
                 {
-                    item.Put(Btn(entry.HasReview ? $"미확인 {entry.Waiting.Length:N0}줄" : entry.Label,
+                    item.Put(Btn(entry.HasReview ? entry.Waiting.Length > 0 ? $"미확인 {entry.Waiting.Length:N0}줄" : "검수 열기" : entry.Label,
                         () => OpenEntry(entry, false), "active", null, 33), 1);
                     if (entry.HasReview) item.Put(Btn("검수 완료", () =>
                     {
                         if (Full(entry) is not { } full) { w.Warn("기록이 바뀌었습니다. 다시 열어 주세요."); return; }
-                        var updated = entry with { Reviewed = true };
-                        Db.SaveReport(full with { Reviewed = true });
-                        if (entry.Id.StartsWith("mark-")) Db.DeleteLocal("review-pins", entry.MovieKey, ReviewIdentity.Track(entry.Track));
-                        reports[reports.IndexOf(entry)] = updated;
-                        Draw();
+                        Db.UpdateWorkspace(tx =>
+                        {
+                            Db.SaveReport(full with { Reviewed = true }, tx);
+                            if (full.Id.StartsWith("mark-"))
+                                Db.DeleteLocal("review-pins", full.MovieKey, ReviewIdentity.Track(full.Track), tx);
+                        });
+                        Jobs.ReviewUpdated(full.MovieKey);
                     }, "", null, 33).Space(6), 2);
                 }
                 else item.Put(Txt(entry.Label, 13, Dim), 1);
@@ -174,7 +186,18 @@ public partial class Shell
         });
         w.Option("실패만 다시 시도", () => Retry(reports.Where(r => r.State == CaptionState.Failed && Matches(r.Title)).ToArray()), false, "active");
         w.Option("닫기");
+        void Reload()
+        {
+            if (!w.IsVisible) return;
+            reports = Db.ReportListRows();
+            drafts = Db.Recent<DraftIndex>("draft-index");
+            Draw();
+        }
         Draw();
-        if (w.ShowForm()) after?.Invoke();
+        Jobs.HistoryChanged += Reload;
+        bool accepted;
+        try { accepted = w.ShowForm(); }
+        finally { Jobs.HistoryChanged -= Reload; }
+        if (accepted) after?.Invoke();
     }
 }

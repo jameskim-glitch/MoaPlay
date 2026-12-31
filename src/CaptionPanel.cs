@@ -381,11 +381,11 @@ public partial class Viewer
         try
         {
             string target = Db.SaveCaptionCopy(Movie, cues, "edit");
-            double delay = Movie.SubDelay;
             string? source = newTrack ? null : Movie.Tracks.FirstOrDefault(t => t.File == loadedPath)?.SourceFile;
-            Movie.Attach("직접 편집   ·   " + DateTime.Now.ToString("MM/dd HH:mm:ss"), target, source);
-            Movie.SubDelay = delay;
-            Db.Save(Movie);
+            var follow = Db.FollowReview(Movie, loadedPath, target, source);
+            Db.CommitCaption(Movie, "직접 편집   ·   " + DateTime.Now.ToString("MM/dd HH:mm:ss"), target, source,
+                true, null, null, preserveDelay: true, finishReview: follow);
+            if (follow != null) ReviewSaved();
             RefreshTracks();
             LoadSelected();
             ApplyTrack();

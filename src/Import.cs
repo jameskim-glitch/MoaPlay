@@ -147,6 +147,8 @@ public static class Sidecars
             movie.Title = root.Element("title")?.Value.Trim() ?? "";
             movie.Description = (root.Element("plot")?.Value ?? root.Element("outline")?.Value ?? "").Trim();
             movie.Studio = root.Element("studio")?.Value.Trim() ?? "";
+            string? release = (root.Element("premiered") ?? root.Element("releasedate") ?? root.Element("year"))?.Value.Trim();
+            if (release != null && AdvancedRules.ParseDate(release, false) != null) movie.ReleaseDate = release;
             movie.Actors = root.Elements("actor").Select(a => a.Element("name")?.Value.Trim() ?? "").Where(x => x != "").Distinct().ToArray();
             foreach (var actor in root.Elements("actor"))
             {

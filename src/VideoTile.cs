@@ -17,7 +17,7 @@ internal sealed class VideoTile : Border
     readonly Grid cover = GridOf();
     readonly Image photo = new() { Stretch = Stretch.UniformToFill };
     readonly Image live = new() { Stretch = Stretch.UniformToFill };
-    readonly Border time = Badge(""), quality = Badge(""), hoverTag = Badge("미리보기", Green);
+    readonly Border time = Badge(""), quality = Badge(""), watch = Badge("", Green), hoverTag = Badge("미리보기", Green);
     readonly Border played = new() { Background = Paint(Green), Height = 3, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom };
     readonly Grid seek = GridOf();
     readonly Border seekFill = new() { Height = 4, Background = Paint(Green), HorizontalAlignment = HorizontalAlignment.Left };
@@ -58,7 +58,7 @@ internal sealed class VideoTile : Border
         RenderOptions.SetBitmapScalingMode(live, BitmapScalingMode.LowQuality);
         cover.Put(played);
         cover.Put(time.At(HorizontalAlignment.Right, VerticalAlignment.Bottom).Space(0, 0, 8, 8));
-        cover.Put(quality.At(HorizontalAlignment.Left, VerticalAlignment.Top).Space(8, 8));
+        cover.Put(Row(quality, watch.Space(4)).At(HorizontalAlignment.Left, VerticalAlignment.Top).Space(8, 8));
         cover.Put(hoverTag.At(HorizontalAlignment.Left, VerticalAlignment.Bottom).Space(8, 0, 0, 8));
         hoverTag.ShowIf(false);
         var sub = cover.Put(Badge("CC", White).At(HorizontalAlignment.Left, VerticalAlignment.Top).Space(owner.SelectingCaptions ? 10 : 8, owner.SelectingCaptions ? 44 : 34));
@@ -153,7 +153,7 @@ internal sealed class VideoTile : Border
         name.MouseLeftButtonUp += (_, _) => shell.OpenMovie(m);
         var metadata = shell.ActorLinks(m, list);
         var stars = new Stars(m.Rating, n => shell.SetRating(m, n), list ? 22 : 20);
-        var views = Row(Ui.Icon("play", 12, Dim).Space(0, 0, 4), Txt($"{m.Plays:N0}회", 12.5, Soft)).Hint("재생수");
+        var views = Row(Ui.Icon("play", 12, Dim).Space(0, 0, 4), Txt($"{m.Plays:N0}회", 12.5, Soft)).Hint("재생수   ·   " + m.WatchLabel);
         var more = IconBtn("more", "영상 메뉴", () => shell.More(m), 28, Soft, 19);
         var info = IconBtn("info", "작품 정보 · FANZA 조회", () => shell.ShowWork(shell, m), 28, m.HasMatch ? Green : m.MatchNote != "" ? Amber : Soft, 17);
         if (m.TagNames.Length > 0)
@@ -177,7 +177,25 @@ internal sealed class VideoTile : Border
             var meta = layout.Put(Col().Space(17, 0, 14).At(HorizontalAlignment.Stretch), 1);
             meta.Put(name);
             meta.Put(metadata.Space(0, 7, 0, 6));
-            meta.Put(Txt(string.Join("    ", m.TagNames.Select(s => "#" + s)), 13, Green));
+            var tags = meta.Put(Txt("", 13, Green));
+            foreach (var tag in m.LinkedTags())
+            {
+                var run = new System.Windows.Documents.Run("#" + tag.Name)
+                {
+                    Foreground = Paint(m.Options?.Tags.Ink(tag.Sources) ?? Green),
+                    Cursor = Cursors.Hand,
+                    ToolTip = "#" + tag.Name + " 태그의 영상 보기"
+                };
+                run.MouseLeftButtonUp += (_, e) =>
+                {
+                    if (shell.SelectingCaptions) return;
+                    e.Handled = true;
+                    shell.ClearFilters();
+                    shell.ChooseIndex("태그", tag.Name);
+                };
+                if (tags.Inlines.Count != 0) tags.Inlines.Add("    ");
+                tags.Inlines.Add(run);
+            }
             var marks = layout.Put(Col().At(HorizontalAlignment.Left), 2);
             marks.Put(stars);
             marks.Put(views.Space(2, 8));
@@ -204,6 +222,9 @@ internal sealed class VideoTile : Border
         time.ShowIf(Movie.Duration > 0);
         ((TextBlock)quality.Child).Text = Movie.Quality;
         quality.ShowIf(!shell.SelectingCaptions && !list && Movie.Quality != "");
+        ((TextBlock)watch.Child).Text = Movie.WatchLabel;
+        watch.ShowIf(!shell.SelectingCaptions && Movie.ViewingState != WatchState.Unseen);
+        watch.ToolTip = Movie.HasPosition ? "마지막 위치   " + Times.Clock(Movie.Resume) : Movie.WatchLabel;
         played.Width = cover.ActualWidth * Movie.Progress;
     }
     public void Fit(double width, bool last)

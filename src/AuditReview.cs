@@ -161,7 +161,7 @@ public static partial class UiAudit
         }
         var draft = w.Draft!;
         Check(draft.Count == 0 && draft.Issues.Where(f => f != 0).Count() == 3 && w.Filter!.SelectedIndex == TranslationCompare.Suspicious &&
-            !BatchButton(w, "새 자막 저장 및 적용").IsEnabled && !shell.HasPrompt && viewer.HasCaptionDraft,
+            BatchButton(w, "기존 번역으로 검수 완료").IsEnabled && !shell.HasPrompt && viewer.HasCaptionDraft,
             "only suspicious rows selected, no pending replacements, main window remains available");
         var modes = w.Choices.Where(kv => kv.Value.IsEnabled).Select(kv => kv.Key).ToArray();
         bool linked = modes.Contains(TranslationMode.Hy7) && modes.Contains(TranslationMode.Anis);

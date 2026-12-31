@@ -7,14 +7,27 @@ namespace MoaPlay;
 public partial class Shell
 {
     static readonly string[] Scopes = ["전체 영상", "이어보기", "안 본 영상", "즐겨찾기", "자막 있는 영상",
-        "별점 준 영상", "자막 없는 영상", "연결 끊긴 영상", "북마크"];
+        "별점 준 영상", "자막 없는 영상", "연결 끊긴 영상", "북마크", "시청 완료"];
     internal SmartList? activeSmart;
+    string shelfId = "";
+    string[]? tagSources;
+    SavedTag[]? savedTerms;
+    internal void ShowShelfCards(LibraryShelf set)
+    {
+        Navigate(set.Scenes ? Section.Bookmarks : Section.All);
+        shelfId = set.Id;
+        suppress = true;
+        Sort.SelectedIndex = (int)Order.Manual;
+        suppress = false;
+        Refresh();
+    }
 
     static int? PlayBound(string text) => string.IsNullOrWhiteSpace(text) ? null :
         int.TryParse(text, out int n) && n >= 0 ? n : -1;
     internal Filter SmartCriteria() => browse == "" ? new(QueryBox.Text, ActorBox.Text, TagBox.Text,
         PlayBound(MinBox.Text), PlayBound(MaxBox.Text), RatingBox.SelectedIndex, Scope, (Order)Sort.SelectedIndex,
-        folderChoice, actorChoice, tagChoice, (WorkState)WorkBox.SelectedIndex, personKey) : new();
+        folderChoice, actorChoice, tagChoice, (WorkState)WorkBox.SelectedIndex, personKey)
+    { ShelfId = shelfId, More = advanced, TagSources = tagSources, BoundTerms = savedTerms } : new();
 
     string SummarizeList(Filter f)
     {
@@ -24,8 +37,11 @@ public partial class Shell
         if (f.Tag.Trim() != "") parts.Add("태그  " + f.Tag.Trim());
         if (f.ExactActor != "") parts.Add("배우  " + f.ExactActor);
         if (f.PersonKey != "") parts.Add("배우  " + (Db.ActorsIndex.Find(f.PersonKey)?.Name ?? "연결된 영상 없음"));
-        if (f.ExactTag != "") parts.Add("#" + f.ExactTag);
+        if (f.ExactTag != "") parts.Add("#" + f.ExactTag + " (" + TagInfo.Origin(f.TagSources) + ")");
+        if (f.TagChanges() is { Length: > 0 } renamed) parts.Add(renamed);
+        if (f.ShelfId != "") parts.Add("컬렉션  " + (Pref.Shelves.Find(x => x.Id == f.ShelfId)?.Name ?? "삭제됨"));
         if (f.Folder != "") parts.Add("폴더  " + Path.GetFileName(f.Folder.TrimEnd('\\')));
+        if (f.More != AdvancedRules.Empty) parts.Add(f.More.Describe());
         if (f.Stars > 0) parts.Add($"★ {f.Stars}점 이상");
         if (f.Min != null || f.Max != null) parts.Add(f.Min == f.Max ? $"재생 {f.Min}회" :
             f.Min == null ? $"재생 {f.Max}회 이하" : f.Max == null ? $"재생 {f.Min}회 이상" : $"재생 {f.Min}~{f.Max}회");
@@ -51,9 +67,13 @@ public partial class Shell
             RatingBox.SelectedIndex = f.Stars;
             WorkBox.SelectedIndex = (int)f.Work;
             Sort.SelectedIndex = (int)f.Sort;
+            advanced = f.More;
+            shelfId = f.ShelfId;
             personKey = f.PersonKey;
             actorChoice = f.ExactActor;
             tagChoice = f.ExactTag;
+            tagSources = f.TagSources;
+            savedTerms = f.BoundTerms;
             folderChoice = f.Folder;
             activeSmart = list;
         }
@@ -103,15 +123,19 @@ public partial class Shell
                         13.5, Soft, false, true).Space(0, 8)), Card, 9, Line, 20));
             foreach (var plan in Pref.SmartLists)
             {
-                var films = plan.Movies(Db.Items);
+                List<Movie> films = [];
+                int scenes = plan.Criteria.Scope == Section.Bookmarks
+                    ? plan.Criteria.ApplyBookmarks(Db.Items, out films, false).Count : -1;
+                if (scenes < 0) films = plan.Movies(Db.Items, false);
                 int playable = films.Count(m => !m.Unavailable);
+                string counts = scenes < 0 ? $"{films.Count:N0}편" : $"{scenes:N0}장면  ·  {films.Count:N0}편";
                 var row = GridOf("* a a a");
-                var text = Col(Txt($"{plan.Name}    ·    {films.Count:N0}편", 15, White, true).Hint(plan.Name),
+                var text = Col(Txt($"{plan.Name}    ·    {counts}", 15, White, true).Hint(plan.Name),
                     Txt(SummarizeList(plan.Criteria), 12.5, Soft, false, true).Space(0, 6));
                 var open = row.Put(Btn(text, () => Choose(plan, false), "ghost", null, double.NaN).Hint(plan.Name + " 목록 보기"));
                 open.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 open.Padding = new(11, 9, 12, 9);
-                row.Put(ActionBtn("play", "연속 재생", () => Choose(plan, true), "active", 35).Space(6, 0, 8), 1).IsEnabled = playable > 0;
+                row.Put(ActionBtn("play", scenes < 0 ? "연속 재생" : "장면만 재생", () => Choose(plan, true), "active", 35).Space(6, 0, 8), 1).IsEnabled = playable > 0;
                 row.Put(IconBtn("edit", "재생목록 수정", () => Edit(plan, plan.Criteria), 33), 2);
                 row.Put(IconBtn("trash", "재생목록 삭제", () =>
                 {
@@ -129,7 +153,7 @@ public partial class Shell
         }
         save.Click += (_, _) => Edit(null, current);
         add.Click += (_, _) => Edit(null, new());
-        w.Body.Put(Txt("이름을 누르면 영상을 볼 수 있습니다. 연속 재생은 시작할 때의 순서로 진행하며 연결이 끊긴 파일은 건너뜁니다.",
+        w.Body.Put(Txt("이름을 누르면 목록이 열립니다. 북마크 목록에서는 장면만 재생하거나 영상 단위로 볼 수 있습니다. 연결이 끊긴 파일은 건너뜁니다.",
             12.5, Dim, false, true).Space(0, 10)).LineHeight = 20;
         w.Option("닫기");
         Draw();
@@ -176,19 +200,61 @@ public partial class Shell
         fields.Put(Field("재생 순서", order).Space(6, 12), 1, 2);
         fields.Put(Field("검색어", query.Placeholder("제목, 품번, 북마크 등")).Space(0, 12, 6), 0, 3);
         fields.Put(Field("작품 정보", work).Space(6, 12), 1, 3);
-        bool locked = (f.Folder + f.ExactActor + f.ExactTag + f.PersonKey).Length > 0;
-        var keep = w.Body.Put(Check("선택한 배우·태그·폴더의 정확한 일치 조건 유지", locked).Space(0, 13));
+        bool locked = (f.ShelfId + f.Folder + f.ExactActor + f.ExactTag + f.PersonKey).Length > 0;
+        var keep = w.Body.Put(Check("선택한 컬렉션·배우·태그·폴더의 정확한 일치 조건 유지", locked).Space(0, 13));
         keep.ShowIf(locked);
-        var status = w.Body.Put(Txt("", 13, Green, true, true).Space(0, 16));
+        var status = Txt("", 13, Green, true, true).Space(0, 16);
+        var extras = f.More;
+        var selectedLabel = f.ExactTag;
+        var selectedKeys = f.TagSources;
+        var bound = f.BoundTerms;
+        if (f.ExactTag != "")
+        {
+            var row = w.Body.Put(GridOf("* a").Space(0, 11));
+            var detail = row.Put(Txt("#" + selectedLabel + "   ·   " + TagInfo.Origin(selectedKeys), 13, Soft, true, true).Space(0, 0, 8));
+            if (selectedKeys == null && Db.TagKeys(f.ExactTag) == null)
+                detail.Text += "   ·   이전 이름에 맞는 태그가 없습니다. 연결할 태그를 고르세요.";
+            else if (selectedKeys is { Length: > 1 })
+                detail.Text += "   ·   여러 출처가 함께 연결되어 있습니다.";
+            row.Put(Btn("태그 다시 연결", () =>
+            {
+                if (TagPanel(w, true) is not { } picked) return;
+                selectedLabel = picked.Label;
+                selectedKeys = picked.Keys;
+                keep.IsChecked = true;
+                detail.Text = "#" + picked.Label + "   ·   " + picked.Info.Kind;
+                Preview();
+            }, "active", null, 33), 1);
+        }
+        if (f.TagChanges() is { Length: > 0 } updates)
+        {
+            var line = w.Body.Put(GridOf("* a").Space(0, 10));
+            line.Put(Txt("연결된 태그  " + updates, 13, Soft, true, true).Space(0, 0, 8));
+            line.Put(Btn("입력한 이름으로 다시 찾기", () =>
+            {
+                bound = null;
+                line.ShowIf(false);
+                Preview();
+            }, "ghost", null, 33), 1);
+        }
+        w.Body.Put(ActionBtn("filter", "고급 검색 조건 편집", () =>
+        {
+            if (EditAdvanced(w, extras, f.Folder != "", actor, tag) is not { } changed) return;
+            extras = changed;
+            Preview();
+        }, "active", 34).Space(0, 13));
+        w.Body.Put(status);
         Filter Get() => new(query.Text.Trim(), actor.Text.Trim(), tag.Text.Trim(), PlayBound(min.Text), PlayBound(max.Text),
             stars.SelectedIndex, (Section)section.SelectedIndex, (Order)order.SelectedIndex,
             keep.IsChecked == true ? f.Folder : "", keep.IsChecked == true ? f.ExactActor : "",
-            keep.IsChecked == true ? f.ExactTag : "", (WorkState)work.SelectedIndex, keep.IsChecked == true ? f.PersonKey : "");
+            keep.IsChecked == true ? selectedLabel : "", (WorkState)work.SelectedIndex, keep.IsChecked == true ? f.PersonKey : "")
+        { TagSources = keep.IsChecked == true ? selectedKeys : null, BoundTerms = bound, ShelfId = keep.IsChecked == true ? f.ShelfId : "", More = keep.IsChecked == true ? extras : extras with { DirectOnly = false } };
         void Preview()
         {
             var rule = Get();
             status.Text = rule.Min < 0 || rule.Max < 0 || rule.Min > rule.Max ? "재생수 범위를 확인하세요." :
-                $"지금 일치하는 영상 {new SmartList(id, "", rule).Movies(Db.Items).Count:N0}편    ·    {SummarizeList(rule)}";
+                rule.Scope == Section.Bookmarks ? $"일치하는 장면 {rule.ApplyBookmarks(Db.Items, out var found, false).Count:N0}개  ·  영상 {found.Count:N0}편    ·    {SummarizeList(rule)}" :
+                $"지금 일치하는 영상 {rule.Apply(Db.Items, false).Count:N0}편    ·    {SummarizeList(rule)}";
         }
         var wait = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(230) };
         wait.Tick += (_, _) => { wait.Stop(); Preview(); };

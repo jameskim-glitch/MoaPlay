@@ -100,6 +100,7 @@ public partial class Viewer
             string title = draft?.Label ?? (sourceLines.Count > 0 ? "연결된 원문" : "현재 자막");
             if (selectedReport is { Fingerprint.Length: > 0 } && draft?.Fingerprint != selectedReport.Fingerprint)
             { ShowMessage("자막이 작업 당시와 달라 이전 확인 목록을 적용하지 않았습니다.", true); return; }
+            if (review && selectedReport == null && command == Key.None) draft?.OfferOldReview(this, Db, movie);
             var dialog = new TranslationCompare(this, Db, original, index, title, draft: draft, review: review,
                 focus: command != Key.None, report: selectedReport?.HasReview == true ? selectedReport : null);
             if (command != Key.None) dialog.QuickReview(command);
@@ -107,8 +108,10 @@ public partial class Viewer
             RefreshTracks();
             LoadSelected();
             ApplyTrack();
-            ShowMessage(draft.Count == 0 ? $"기존 번역 {draft.Reviewed:N0}줄을 확인했습니다." :
-                $"{draft.Count:N0}줄을 바꾼 검수본을 새 자막으로 저장하고 적용했습니다.");
+            string done = draft.Count > 0 ? $"{draft.Count:N0}줄을 바꾼 새 자막을 저장하고 적용했습니다." :
+                dialog.ConfirmedOnSave > 0 ? $"기존 번역 {dialog.ConfirmedOnSave:N0}줄을 확인했습니다." : "기존 번역을 유지했습니다.";
+            ShowMessage(done + (dialog.RemainingOnSave == 0 ? " 검수 완료" : dialog.RemainingOnSave < 0 ?
+                " 작업 기록에서 검수를 완료할 수 있습니다." : $" 검수 대기 {dialog.RemainingOnSave:N0}줄"));
         }
         catch (Exception ex) { if (!closed) ShowMessage(ex.Message, true); }
         finally { reviewing = false; }

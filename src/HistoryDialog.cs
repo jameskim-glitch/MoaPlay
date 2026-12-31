@@ -7,12 +7,12 @@ namespace MoaPlay;
 
 internal sealed record HistoryRow(Movie Movie)
 {
-    public string State => Movie.HiddenFromWatching ? "이어보기 숨김" : Movie.InProgress ? "이어보기" : "시청 기록";
+    public string State => Movie.HiddenFromWatching ? "이어보기 숨김" : Movie.WatchLabel;
     public Brush Ink => Paint(Movie.HiddenFromWatching ? Amber : Movie.InProgress ? Green : Soft);
     public string Count => $"재생 {Movie.Plays:N0}회";
     public string Detail => string.Join("   ·   ", new[]{
         Movie.LastPlayed?.ToLocalTime().ToString("yyyy.MM.dd  HH:mm") ?? "재생일 미기록",
-        Movie.InProgress ? Times.Clock(Movie.Resume) + (Movie.Duration>0 ? " / "+Movie.LengthLabel : "") : "",
+        Movie.HasPosition ? Times.Clock(Movie.Resume) + (Movie.Duration>0 ? " / "+Movie.LengthLabel : "") : "",
         Movie.DisplayTitle!=Movie.Name ? Movie.Name : ""
     }.Where(x => x != ""));
 }

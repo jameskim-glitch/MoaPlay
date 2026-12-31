@@ -165,13 +165,35 @@ internal sealed class CaptionQueueWindow : FrameWindow
     {
         if (!open.IsEnabled || Selected is not { } ticket) return;
         if (home.HasPrompt) { home.BringBack(); return; }
-        if (home.Db.FindMovie(ticket.Key) is { } movie) home.OpenMovie(movie, captions: true);
+        if (home.Db.FindMovie(ticket.Key) is not { } movie) return;
+        if (home.PlayerWindow?.HasPrompt == true || home.importing != null)
+        {
+            foot.Text = "재생 창에서 열린 대화 상자나 스캔을 먼저 마쳐 주세요.";
+            home.PlayerWindow?.BringBack();
+            return;
+        }
+        if (ticket.State is not (CaptionState.Review or CaptionState.Saved))
+        {
+            home.OpenMovie(movie, captions: true);
+            return;
+        }
+        var saved = home.Db.Local<CaptionReport>("reports", ticket.Key, ticket.Outcome.Id);
+        var path = saved?.Track ?? ticket.Outcome.Track;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path) || !CaptionRequest.HasSource(movie, path))
+        {
+            foot.Text = "작업 당시의 자막을 찾지 못했습니다. 영상의 자막 연결을 확인하세요.";
+            return;
+        }
+        home.OpenMovie(movie, captions: true);
+        if (home.PlayerWindow is { } viewer && viewer.Movie == movie)
+            viewer.OpenReport(path, saved, review: saved?.HasReview == true);
     }
 
     void Selection()
     {
         remove.ShowIf(jobs.InBatch);
         remove.IsEnabled = Selected?.State == CaptionState.Waiting && !jobs.Stopping;
+        open.Content = Selected is { State: CaptionState.Review } ? "검수 열기" : "자막 열기";
         open.IsEnabled = Selected != null && home.Db.FindMovie(Selected.Key) is { Captioned: true };
     }
 

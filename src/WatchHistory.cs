@@ -4,15 +4,66 @@ namespace MoaPlay;
 
 internal enum WatchChange
 {
-    Hide, Show, Clear
+    Hide, Show, Clear, Finish, Unseen
 }
 internal enum HistoryScope
 {
     All, Watching, Hidden
 }
 
+public enum WatchState { Unseen, Watching, Completed, Rewatching }
+
 public sealed partial class Movie
 {
+    // A legacy movie with a counted play but no position was previously treated as finished.
+    // Keep play statistics independent from manual completion and from a short preview.
+    public WatchState? ExplicitState { get; set; }
+    public bool FinishedBefore { get; set; }
+    [JsonIgnore] internal Preferences? Options { get; set; }
+    [JsonIgnore] public bool HasPosition => double.IsFinite(Resume) && Resume >= 1 && (Duration <= 0 || Resume < Duration);
+    [JsonIgnore]
+    public WatchState ViewingState
+    {
+        get
+        {
+            if (ExplicitState is WatchState.Unseen or WatchState.Completed) return ExplicitState.Value;
+            if (HasPosition)
+            {
+                int threshold = Options?.FinishPercent ?? 100;
+                if (threshold is 90 or 95 or 98 && Duration > 0 && Resume >= Duration * (threshold / 100d))
+                    return WatchState.Completed;
+                return FinishedBefore ? WatchState.Rewatching : WatchState.Watching;
+            }
+            return ExplicitState == null && Plays > 0 ? WatchState.Completed : WatchState.Unseen;
+        }
+    }
+    [JsonIgnore]
+    internal string WatchLabel => ViewingState switch
+    {
+        WatchState.Watching => "보는 중",
+        WatchState.Rewatching => "다시 보는 중",
+        WatchState.Completed => "시청 완료",
+        _ => "안 본 영상"
+    };
+    internal void TrackPosition(double position, bool end, bool hadFinished)
+    {
+        if (end)
+        {
+            FinishedBefore = true;
+            ExplicitState = WatchState.Completed;
+            Resume = 0;
+        }
+        else
+        {
+            if (position < 1 && hadFinished) return;
+            Resume = position;
+            FinishedBefore = hadFinished;
+            ExplicitState = WatchState.Watching;
+        }
+        WatchedHere = true;
+        HiddenFromWatching = false;
+    }
+
     // This controls only membership of the Continue Watching shelf. Resume and
     // play counts deliberately remain independent, including after a restart.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -21,21 +72,32 @@ public sealed partial class Movie
         get; set;
     }
     [JsonIgnore] public bool OnWatchingList => InProgress && !HiddenFromWatching;
-    [JsonIgnore] public bool HasHistory => Plays > 0 || LastPlayed.HasValue || Resume > 0 || WatchedHere || HiddenFromWatching;
+    [JsonIgnore] public bool HasHistory => FinishedBefore || ExplicitState == WatchState.Completed || Plays > 0 || LastPlayed.HasValue || Resume > 0 || WatchedHere || HiddenFromWatching;
 
     internal bool CanChangeHistory(WatchChange change) => change switch
     {
         WatchChange.Hide => OnWatchingList,
         WatchChange.Show => HiddenFromWatching && InProgress,
         WatchChange.Clear => HasHistory,
+        WatchChange.Finish => ViewingState != WatchState.Completed,
+        WatchChange.Unseen => ViewingState != WatchState.Unseen || Resume > 0,
         _ => false
     };
 
     internal void ChangeHistory(WatchChange change)
     {
         HiddenFromWatching = change == WatchChange.Hide;
+        if (change is WatchChange.Finish or WatchChange.Unseen)
+        {
+            FinishedBefore = change == WatchChange.Finish;
+            ExplicitState = FinishedBefore ? WatchState.Completed : WatchState.Unseen;
+            if (!FinishedBefore) Resume = 0;
+            return;
+        }
         if (change != WatchChange.Clear)
             return;
+        FinishedBefore = false;
+        ExplicitState = null;
         Plays = 0;
         LastPlayed = null;
         Resume = 0;

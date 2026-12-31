@@ -57,7 +57,7 @@ public partial class Shell : FrameWindow
     internal CaptionTasks Jobs;
     internal readonly CatalogTasks CatalogJobs;
     int PageSize => Math.Clamp(Pref.PageSize, 24, 120);
-    int PageCount => Math.Max(1, ((browse == "배우" ? indexPeople.Length : ResultCount) + PageSize - 1) / PageSize);
+    int PageCount => Math.Max(1, ((browse == "배우" ? indexPeople.Length : browse != "" ? categories.Count : ResultCount) + PageSize - 1) / PageSize);
     public Shell(Library library) : this(library, new Fanza()) { }
     internal Shell(Library library, IProductSource source) : base("모아플레이")
     {
@@ -88,17 +88,20 @@ public partial class Shell : FrameWindow
         Nav(Section.Watching, "이어보기", "clock");
         AddHistoryButton();
         Nav(Section.Unwatched, "안 본 영상", "new");
+        Nav(Section.Completed, "시청 완료", "check");
         Nav(Section.Favorites, "즐겨찾기", "heart");
         Nav(Section.Bookmarks, "북마크", "bookmark");
         Nav(Section.Rated, "별점 준 영상", "star");
         Nav(Section.Captioned, "자막 있는 영상", "cc");
         AddTool("자막 작업 기록", "clock", ReportList);
+        AddTool("내 컬렉션", "library", () => OpenShelves(Scope == Section.Bookmarks));
         AddTool("스마트 재생목록", "playlist", OpenSmartLists);
         var sideDivider = nav.Put(Rule().Space(10, 18, 10, 17));
         var browseLabel = nav.Put(Txt("찾아보기", 12, Dim, true).Space(12, 0, 0, 10));
         IndexButton("배우", "person");
         IndexButton("태그", "tag");
         IndexButton("폴더", "folder");
+        IndexButton("제작사", "library");
         AddTool("대사 검색", "search", SearchDialogue);
         AddTool("중복 영상 검사", "copies", FindDuplicates);
         Nav(Section.Offline, "연결 끊긴 영상", "alert");
@@ -113,12 +116,12 @@ public partial class Shell : FrameWindow
             bool tight = space < 72 + 26 * count;
             sideHeader.ShowIf(!tight);
             browseLabel.ShowIf(!tight);
-            nav.Margin = new(13, compact ? 6 : 15, 13, 0);
+            nav.Margin = new(13, tight ? 3 : compact ? 6 : 15, 13, 0);
             sideHeader.Margin = compact ? new(12, 3, 0, 5) : new(12, 6, 0, 11);
-            sideDivider.Margin = compact ? new(10, 8, 10, 8) : new(10, 18, 10, 17);
+            sideDivider.Margin = tight ? new(10, 2, 10, 2) : compact ? new(10, 8, 10, 8) : new(10, 18, 10, 17);
             browseLabel.Margin = new(12, 0, 0, compact ? 6 : 10);
             double gap = compact ? space < 72 + 28 * count ? 0 : 2 : 3;
-            double row = compact ? Math.Clamp(Math.Floor((space - (tight ? 25 : 72)) / count) - gap, 25, 41) : 41;
+            double row = compact ? Math.Clamp(Math.Floor((space - (tight ? 9 : 72)) / count) - gap, 25, 41) : 41;
             foreach (var entry in nav.Children.OfType<Button>())
             {
                 entry.Height = row;
@@ -128,13 +131,26 @@ public partial class Shell : FrameWindow
         navigationArea.SizeChanged += (_, _) => ArrangeNavigation();
         pages[Section.Offline].Button.IsVisibleChanged += (_, _) => ArrangeNavigation();
         var foot = side.Put(Col().Space(13, 0, 13, 14), 0, 1);
-        foot.Put(Rule().Space(9, 10, 9, 10));
+        var footRule = foot.Put(Rule().Space(9, 10, 9, 10));
         BuildStoreButton(foot);
         SetupUpdates(foot);
         var rescan = foot.Put(ActionBtn("refresh", "다시 스캔", Rescan, "ghost", 39));
         rescan.HorizontalContentAlignment = HorizontalAlignment.Left;
         var settings = foot.Put(ActionBtn("settings", "설정 및 백업", Settings, "ghost", 39));
         settings.HorizontalContentAlignment = HorizontalAlignment.Left;
+        // Size the footer from the whole sidebar, avoiding a feedback loop
+        // between the scroll viewport and the space occupied by the footer.
+        side.SizeChanged += (_, _) =>
+        {
+            bool small = side.ActualHeight < 660;
+            foot.Margin = new(13, 0, 13, small ? 5 : 14);
+            footRule.Margin = small ? new(9, 4, 9, 4) : new(9, 10, 9, 10);
+            foreach (var b in foot.Children.OfType<Button>())
+            {
+                b.Height = small ? 27 : 39;
+                b.Padding = new(12, 0, 10, 0);
+            }
+        };
         var sideLine = Home.Put(Box(null, "#232933", 0).At(HorizontalAlignment.Right, VerticalAlignment.Stretch));
         sideLine.Width = 1;
         Home.Put(main, 1);
@@ -145,7 +161,9 @@ public partial class Shell : FrameWindow
         titles.Put(subtitle.Space(12, 5, 8, 0), 1);
         bulk.Click += (_, _) => BulkEdit();
         historyManage.Click += (_, _) => OpenHistory(HistoryScope.Watching);
-        titleRow.Put(Row(historyManage.Space(0, 0, 8), bulk.Space(0, 0, 8)), 1);
+        shelfTool.Click += (_, _) => PickForShelf();
+        shelfTool.Hint("현재 결과에서 골라 컬렉션이나 장면 목록에 담기");
+        titleRow.Put(Row(historyManage.Space(0, 0, 8), shelfTool.Space(0, 0, 6), bulk.Space(0, 0, 8)), 1);
         titleRow.Put(PeopleTools().Space(0, 0, 8), 1);
         titleRow.Put(ActionBtn("library", "파일 추가", ChooseFiles).Space(0, 0, 8), 2);
         titleRow.Put(ActionBtn("plus", "폴더 추가", ChooseFolder, "primary"), 3);
@@ -156,7 +174,7 @@ public partial class Shell : FrameWindow
         clear = q.Put(IconBtn("x", "검색어 지우기", () => QueryBox.Clear(), 30).At(HorizontalAlignment.Right).Space(0, 0, 6));
         clear.ShowIf(false);
         filterButton = toolbar.Put(ActionBtn("filter", "필터", ToggleFilter, "", 42).Space(10), 1);
-        Sort = toolbar.Put(Combo(["최근 추가순", "최근 재생순", "재생수 높은순", "재생수 낮은순", "별점 높은순", "제목순", "재생시간순"], Pref.Sort, 140).Space(10), 2);
+        Sort = toolbar.Put(Combo(["최근 추가순", "최근 재생순", "재생수 높은순", "재생수 낮은순", "별점 높은순", "제목순", "재생시간순", "컬렉션 순서"], Pref.Sort, 140).Space(10), 2);
         Sort.Height = 42;
         gridBtn = toolbar.Put(IconBtn("grid", "카드 보기", () => ChangeMode(false), 40).Space(10), 3);
         listBtn = toolbar.Put(IconBtn("list", "목록 보기", () => ChangeMode(true), 40).Space(3), 4);
@@ -193,7 +211,7 @@ public partial class Shell : FrameWindow
         noticeDelay.Tick += (_, _) => { noticeDelay.Stop(); banner.ShowIf(false); };
         foreach (var b in new[] { QueryBox, ActorBox, TagBox, MinBox, MaxBox })
             b.TextChanged += (_, _) => { if (!suppress) RequestSearch(); };
-        Sort.SelectionChanged += (_, _) => { if (!suppress) { Pref.Sort = Sort.SelectedIndex; Db.SaveSettings(); Refresh(); } };
+        Sort.SelectionChanged += (_, _) => { if (!suppress) { if (Sort.SelectedIndex != (int)Order.Manual) { Pref.Sort = Sort.SelectedIndex; Db.SaveSettings(); } Refresh(); } };
         RatingBox.SelectionChanged += (_, _) => { if (!suppress) RequestSearch(); };
         WorkBox.SelectionChanged += (_, _) => { if (!suppress) RequestSearch(); };
         searchDelay.Tick += (_, _) => { searchDelay.Stop(); Refresh(); };
@@ -304,11 +322,12 @@ public partial class Shell : FrameWindow
         limits.Put(MaxBox.Placeholder("최대"), 2);
         form.Put(Field("재생수", limits).Space(0, 0, 12), 2);
         form.Put(Field("별점", RatingBox), 3);
-        var footer = form.Put(GridOf("a * a a").Space(0, 12), 0, 1, 4);
+        var footer = form.Put(GridOf("a * a a a").Space(0, 12), 0, 1, 4);
         footer.Put(WorkBox.Hint("작품 정보나 제목·소개에 남아 있는 ● 기호로 필터").Space(0, 0, 16));
         footer.Put(filterHint.Space(0, 0, 14), 1);
-        footer.Put(Btn("초기화", ClearFilters, "ghost", null, 33), 2);
-        footer.Put(Btn("접기", ToggleFilter, "active", null, 33), 3);
+        footer.Put(Btn("고급 검색", AdvancedSearch, "active", null, 33), 2);
+        footer.Put(Btn("초기화", ClearFilters, "ghost", null, 33), 3);
+        footer.Put(Btn("접기", ToggleFilter, "active", null, 33), 4);
         return Box(form, Bar, 11, Line, 16);
     }
     internal void ToggleFilter()
@@ -342,7 +361,7 @@ public partial class Shell : FrameWindow
         gridBtn.Content = Ui.Icon("grid", 18, !Pref.List ? Green : Soft);
         listBtn.Background = Paint(Pref.List ? Deep : "Transparent");
         listBtn.Content = Ui.Icon("list", 19, Pref.List ? Green : Soft);
-        filterButton.Background = Paint(filters.Visibility == Visibility.Visible || ActorBox.Text + TagBox.Text + MinBox.Text + MaxBox.Text != "" || RatingBox.SelectedIndex > 0 || WorkBox.SelectedIndex > 0 ? Deep : Surface);
+        filterButton.Background = Paint(advanced != AdvancedRules.Empty || filters.Visibility == Visibility.Visible || ActorBox.Text + TagBox.Text + MinBox.Text + MaxBox.Text != "" || RatingBox.SelectedIndex > 0 || WorkBox.SelectedIndex > 0 ? Deep : Surface);
     }
     void Shortcuts(object sender, KeyEventArgs e)
     {
@@ -424,7 +443,11 @@ public partial class Shell : FrameWindow
     internal void ClearFilters()
     {
         suppress = true;
-        if (activeSmart != null) Sort.SelectedIndex = Pref.Sort;
+        if (activeSmart != null || shelfId != "") Sort.SelectedIndex = Pref.Sort;
+        shelfId = "";
+        advanced = AdvancedRules.Empty;
+        tagSources = null;
+        savedTerms = null;
         activeSmart = null;
         QueryBox.Clear();
         ActorBox.Clear();
@@ -448,12 +471,14 @@ public partial class Shell : FrameWindow
     internal void Browse(string section)
     {
         browse = section;
+        if (section == "폴더") pinnedOnly = false;
         Scope = Section.All;
         filters.ShowIf(false);
         ClearFilters();
     }
     internal void ChooseIndex(string type, string entry)
     {
+        bool tagIndex = browse == "태그";
         Scope = Section.All;
         browse = "";
         suppress = true;
@@ -465,9 +490,18 @@ public partial class Shell : FrameWindow
             actorChoice = entry;
         }
         if (type == "태그")
+        {
             tagChoice = entry;
+            tagSources = Db.TagKeys(entry, visibleOnly: tagIndex);
+        }
         if (type == "폴더")
+        {
             folderChoice = entry;
+            advanced = advanced with { DirectOnly = !Pref.IncludeSubfolders };
+        }
+        if (type == "제작사") advanced = advanced with { Studios = entry, ExactStudio = true };
+        if (type == "출시 연도") advanced = advanced with { From = entry, To = entry };
+        if (type == "화질") advanced = advanced with { Quality = entry };
         Refresh();
     }
     void Turn(int change)
@@ -477,6 +511,7 @@ public partial class Shell : FrameWindow
         page += change;
         if (browse == "배우")
             ShowPeoplePage();
+        else if (browse != "") ShowIndexPage();
         else
             ShowPage();
     }

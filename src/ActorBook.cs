@@ -90,6 +90,7 @@ public sealed partial class Library
     internal ActorDirectory ActorsIndex => directory ??= new ActorDirectory(this);
     void BindPeople(Movie m)
     {
+        m.Options = Settings;
         m.DirectoryIndex = ActorsIndex;
         m.Words = Words;
     }

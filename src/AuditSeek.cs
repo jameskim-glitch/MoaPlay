@@ -279,6 +279,7 @@ public static partial class UiAudit
         SendSeekKey(window, Key.Left);
         await At(0, "keyboard five seconds backward");
         Check(p.Paused && window.Movie.Plays == 0, "mouse and keyboard seeks never inflate watch count");
+        int beforeHover = window.PreviewDecodes;
         SeekPointer(window, "move", .62);
         await Until(() => window.thumbImage.Source != null, "dwell decodes a preview frame", 6000);
         var frame = window.thumbImage.Source!;
@@ -288,7 +289,12 @@ public static partial class UiAudit
         bubble.Measure(size);
         bubble.Arrange(new Rect(size));
         Snap(bubble, "43-seek-tip");
-        await Until(() => window.CachedPreviews >= 4, "one decode warms adjacent timeline samples", 6000);
+        // The earlier drag may already have filled the cache at 40%. Wait
+        // for this strip, including the exact next sample, before testing a hit.
+        long startKey = window.RequestedFrame;
+        await Until(() => Enumerable.Range(0, 4).All(i => window.HasCachedFrame(startKey + i)),
+            "hover warms four consecutive frames at the requested position", 6000);
+        Check(window.PreviewDecodes == beforeHover + 1, "one decode warms adjacent timeline samples");
         int requests = window.PreviewDecodes;
         SeekPointer(window, "move", .62 + .105 / duration);
         Check(window.thumbImage.Source != null && window.PreviewDecodes == requests &&

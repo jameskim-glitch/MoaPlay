@@ -51,13 +51,19 @@ public static partial class UiAudit
             var settings = new CaptionOptions(shell, db.Settings, false, [], -1, [film]);
             var opts = await OpenTestSheet(shell, "일괄 자막 설정", () => settings.Window.ShowForm());
             settings.Preset.SelectedIndex = 1;
-            Check(settings.Batch() is { Recognition: RecognitionMode.Fast, Translation: TranslationMode.Dialogue,
-                Korean: true, Plan: null }, "fast preset");
+            Check(settings.Batch() is
+            {
+                Recognition: RecognitionMode.Fast, Translation: TranslationMode.Dialogue,
+                Korean: true, Plan: null
+            }, "fast preset");
             settings.Preset.SelectedIndex = 2;
             Check(settings.Batch() is { Language: "ja", Translation: TranslationMode.Anis, Plan: null }, "balanced preset");
             settings.Preset.SelectedIndex = 3;
-            Check(settings.Batch() is { Recognition: RecognitionMode.Large, Translation: TranslationMode.Anis,
-                Plan.Second: TranslationMode.Hy7, Plan.Third: null }, "quality preset");
+            Check(settings.Batch() is
+            {
+                Recognition: RecognitionMode.Large, Translation: TranslationMode.Anis,
+                Plan.Second: TranslationMode.Hy7, Plan.Third: null
+            }, "quality preset");
             settings.Preset.SelectedIndex = 4;
             Check(settings.Batch() is { Valid: true, Plan.Repair: true, Plan.Third: not null } &&
                 settings.Power?.Choice == BatchPowerOff.Off, "overnight preset never grants OS shutdown permission");
@@ -76,6 +82,7 @@ public static partial class UiAudit
             await CheckThirdPass(shell, lines);
             await CheckDraft(shell, film, report);
             await SampleHistory(shell, film);
+            await CheckEditedReviews(shell);
             shell.Close();
             Log("PASS");
             code = 0;
@@ -132,8 +139,11 @@ public static partial class UiAudit
         var job = JapaneseBatch.Job(film.FilePath);
         var check = await SpeechRecheck.Analyze(job, src, 0, false, new Progress<double>(), default, (clip, progress, token) =>
         {
-            Check(clip is { Recognition: RecognitionMode.Detailed, Detect: false, Enhance: true, Offset: > 0,
-                Length: < 7, Resume: null, AudioResume: null }, "targeted recognition isolates enhanced audio");
+            Check(clip is
+            {
+                Recognition: RecognitionMode.Detailed, Detect: false, Enhance: true, Offset: > 0,
+                Length: < 7, Resume: null, AudioResume: null
+            }, "targeted recognition isolates enhanced audio");
             return Task.FromResult(new List<Cue> { new(6.02, 6.95, "着いたよ。") });
         }, selected: 3);
         Check(check.Choices.Single().Proposal.Text == "着いたよ。" && !check.Choices.Single().Suggested, "manual repair compares before replacing");
@@ -202,7 +212,7 @@ public static partial class UiAudit
         var initial = new[] { "아침 바다예요.", "8시 기차예요.", rows[2].Text, "곧 도착합니다.", "창문을 열어 주세요." };
         using var gate = new CaptionGate();
         var pass = new PassPlan(TranslationMode.Context, TranslationMode.Dialogue, ReviewIssue.Numbers | ReviewIssue.Original);
-        var result = await jobs.Refine(job, rows, rows.Select((c,i) => c with { Text = initial[i] }).ToArray(), pass,
+        var result = await jobs.Refine(job, rows, rows.Select((c, i) => c with { Text = initial[i] }).ToArray(), pass,
             [], shell.Db.Profile(), gate, default);
         Check(seen.Count == 2 && seen[0].TranslateLines!.SequenceEqual(rows[1..3]) &&
             seen[1].TranslateLines!.SequenceEqual(rows[2..3]) && result.Waiting.Length == 0 &&
@@ -223,15 +233,22 @@ public static partial class UiAudit
         {
             var clip = DemoClip(names[i], outdir, 20 + i);
             db.Import([clip]);
-            var request = CaptionRequest.For(clip, JapaneseBatch with { Translation = TranslationMode.Anis,
-                Plan = new(TranslationMode.Hy7) });
+            var request = CaptionRequest.For(clip, JapaneseBatch with
+            {
+                Translation = TranslationMode.Anis,
+                Plan = new(TranslationMode.Hy7)
+            });
             int left = i == 1 ? 0 : 3 - i;
-            db.SaveReport(new CaptionReport(Guid.NewGuid().ToString("N"), DateTime.UtcNow.AddHours(-1-i), request, clip.DisplayTitle)
+            db.SaveReport(new CaptionReport(Guid.NewGuid().ToString("N"), DateTime.UtcNow.AddHours(-1 - i), request, clip.DisplayTitle)
             {
                 State = left == 0 ? CaptionState.Saved : CaptionState.Review,
-                Seconds = 620 + 137 * i, Total = 603 + i * 180, Retried = 26 + i * 11, Replaced = 26 + i * 11 - left,
+                Seconds = 620 + 137 * i,
+                Total = 603 + i * 180,
+                Retried = 26 + i * 11,
+                Replaced = 26 + i * 11 - left,
                 Waiting = Enumerable.Range(1, left).Select(x => new ReviewLine(4 * x, ReviewIssue.Numbers)).ToArray(),
-                Track = film.Subtitle, Models = ["Whisper large-v3", "ANIS GeTrans 0.2", "Hy-MT3 7B"]
+                Track = film.Subtitle,
+                Models = ["Whisper large-v3", "ANIS GeTrans 0.2", "Hy-MT3 7B"]
             });
         }
         var view = await OpenTestSheet(shell, "자막 작업 기록", shell.ReportList);
@@ -250,11 +267,20 @@ public static partial class UiAudit
     static async Task CheckDraft(Shell shell, Movie film, CaptionReport report)
     {
         var db = shell.Db;
-        shell.OpenMovie(film, captions: true);
+        // The movie can be showing a different track when a batch completes.
+        // The result button must open this exact report, not that track.
+        film.Subtitle = report.First;
+        db.Save(film);
+        shell.ShowCaptionQueue();
+        var queue = shell.queueWindow!;
+        queue.List.SelectedItem = shell.Jobs.Items.Single(t => t.Outcome.Id == report.Id);
+        await Task.Delay(120);
+        Press(Children<Button>(queue).Single(b => b.Content as string is "자막 열기" or "검수 열기"));
+        await Until(() => shell.PlayerWindow?.engine?.Loaded == true, "open queued movie", 16000);
         var viewer = shell.PlayerWindow!;
-        await Until(() => viewer.engine?.Loaded == true && viewer.cues.Count == 5, "open final track", 16000);
-        viewer.engine!.Paused = true;
-        var w = await OpenComparison(viewer, () => viewer.OpenReport(report.Track, report));
+        await Until(() => viewer.HasPrompt && film.Subtitle == report.Track && viewer.cues.Count == 5,
+            "queue opens pending translation instead of the last selected track", 5500);
+        var w = Application.Current.Windows.OfType<TranslationCompare>().Single(c => c.Owner == viewer && c.IsVisible);
         Check(w.Filter!.SelectedIndex == TranslationCompare.PendingFilter &&
             Children<TextBlock>(w).Any(t => t.Text == "海が見えます。"), "open only report's unresolved lines");
         var blind = Children<CheckBox>(w).Single(x => x.Content as string == "블라인드");
@@ -293,11 +319,21 @@ public static partial class UiAudit
         int before = calls;
         await w.Compare();
         Check(calls == before && w.Results.Count > 0, "same model, style and source settings reuse candidates across windows");
+        var live = await OpenTestSheet(shell, "자막 작업 기록", shell.ReportList);
+        Children<ComboBox>(live.Body).First().SelectedIndex = 1;
+        bool Has(Sheet sheet, string hint) => Children<TextBlock>(sheet.Body).Any(t => t.Text.Contains(hint));
+        Check(Has(live, "검수 대기 1"), "live history shows the open review");
         Press(BatchButton(w, "새 자막 저장 및 적용"));
+        await Until(() => Has(live, "검수 대기 0") && Has(live, "여기에 표시할 항목이 없습니다."),
+            "saving while history is visible removes the completed entry");
+        live.Close();
         await Until(() => !viewer.HasPrompt && viewer.cues[2].Text == choice.Text, "commit stored picks");
         var done = db.Reports(film.Key).First(r => r.Id == report.Id);
         Check(done.Reviewed && done.Track == film.Subtitle && !db.Recent<DraftIndex>("draft-index").Any() &&
             db.Profile().History.Expressions.Any(item => item.Preferred == choice.Text), "review, report, draft and local expression update together");
+        Check(shell.Jobs.Items.Single(t => t.Outcome.Id == report.Id) is { State: CaptionState.Saved, Outcome.Reviewed: true }
+            && !shell.Jobs.Summary.Contains("검수 대기"), "saving a review updates both the queue and the report");
+        queue.Close();
         await CheckViewerActions(shell, viewer);
         viewer.Close();
     }
@@ -365,7 +401,7 @@ public static partial class UiAudit
         await Until(() => Math.Abs(player.Time - 4.5) < .12, "third line for playback pin");
         await viewer.ReviewKey(Key.Q);
         var marked = db.Reports(film.Key).Single(r => r.Id.StartsWith("mark-"));
-        Check(marked.Waiting.Select(x => x.Index).SequenceEqual([0,2]), "current dialogue bookmarks are idempotent");
+        Check(marked.Waiting.Select(x => x.Index).SequenceEqual([0, 2]), "current dialogue bookmarks are idempotent");
         var w = await OpenComparison(viewer, () => viewer.OpenReport(marked.Track, marked));
         _ = w.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => Press(BatchButton(w, "장면 듣기"))));
         ReviewScene? Scene() => Application.Current.Windows.OfType<ReviewScene>().FirstOrDefault(c => c.IsVisible);
@@ -392,7 +428,12 @@ public static partial class UiAudit
         var pin = db.Reports(film.Key).Single(x => x.Id.StartsWith("mark-"));
         Check(pin.Track == film.Subtitle && pin.Waiting.Single().Index == 2, "remaining marker follows new subtitle");
         w = await OpenComparison(viewer, () => viewer.OpenReport(pin.Track, pin));
-        w.Choose(2, null);
+        w.UpdateLayout();
+        var existing = Children<Button>(w).First(b =>
+            AutomationProperties.GetName(b).StartsWith("3번 줄 · 기존 번역 · "));
+        Press(existing);
+        Check(w.Draft is { Count: 0, Reviewed: 1 } && BatchButton(w, "확인 결과 저장").IsEnabled,
+            "clicking the already-displayed translation can confirm it without rewriting text");
         Press(BatchButton(w, "확인 결과 저장"));
         await Until(() => !viewer.HasPrompt, "confirmation without edits");
         Check(film.Tracks.Count == keep + 1 && db.Reports(film.Key).All(t => !t.HasReview) &&

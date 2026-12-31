@@ -183,14 +183,16 @@ internal sealed partial class TranslationCompare
         lastLine = start;
         draftToken = Draft.Token;
         var metadata = db.Local<DraftIndex>("draft-index", Draft.MovieKey, draftToken);
-        var pins = db.Local<ReviewPins>("review-pins", Draft.MovieKey, draftToken);
-        if (pins != null && pins.Fingerprint == Draft.Fingerprint)
+        var pins = db.Local<ReviewPins>("review-pins", Draft.MovieKey, ReviewIdentity.Track(Draft.Origin));
+        if (pins != null && pins.Fingerprint == Draft.OriginStamp)
             pinned.UnionWith(pins.Rows.Where(i => i >= 0 && i < original.Length));
-        var records = db.Reports(Draft.MovieKey).Where(t => t.Track == Draft.CurrentPath &&
-            t.Fingerprint == Draft.Fingerprint && t.State is CaptionState.Saved or CaptionState.Review).ToArray();
-        if (records.Length == 0) pendingRows.UnionWith(flaggedTargets);
+        var records = db.Reports(Draft.MovieKey).Where(Draft.Matches).ToArray();
+        localCheck = records.Length == 0 && flaggedTargets.Count > 0;
+        if (localCheck) pendingRows.UnionWith(flaggedTargets);
         foreach (var history in records)
         {
+            if (history.HasReview && history.Waiting.Length == 0 && (report == null || report.Id == history.Id))
+                unmapped.Add(history.Id);
             foreach (var line in history.Waiting.Where(l => l.Index >= 0 && l.Index < original.Length))
             {
                 if (!history.Reviewed && (report == null || report.Id == history.Id)) pendingRows.Add(line.Index);
@@ -212,6 +214,7 @@ internal sealed partial class TranslationCompare
             }
         }
         if (report == null) pendingRows.UnionWith(pinned);
+        reviewedBefore = !CanKeepAll && records.Any(r => r.Reviewed) && records.All(r => !r.HasReview);
         flaggedTargets.UnionWith(pendingRows);
         changingFilter = true;
         try
@@ -256,9 +259,9 @@ internal sealed partial class TranslationCompare
                 if (!focus && report == null) Loaded += (_, _) => scroll.ScrollToVerticalOffset(info.Scroll);
                 Resumed = true;
             }
-            if (report != null)
+            if (report != null || Draft.ReviewPath != "")
             {
-                Filter!.SelectedIndex = PendingFilter;
+                Filter!.SelectedIndex = pendingRows.Count > 0 ? PendingFilter : All;
                 flaggedTargets.UnionWith(pendingRows);
                 page = 0;
             }
@@ -303,32 +306,60 @@ internal sealed partial class TranslationCompare
         SetStatus(redo ? "선택을 다시 적용했습니다." : "직전 선택을 취소했습니다.");
     }
 
-    Action<SqliteTransaction> RecordDecisions(string target, string fingerprint)
+    bool HasDecisions => Draft is { Count: > 0 } or { Reviewed: > 0 };
+    bool CanKeepAll => pendingRows.Count > 0 || unmapped.Count > 0;
+    readonly HashSet<string> unmapped = [];
+    bool localCheck, reviewedBefore;
+    internal int ConfirmedOnSave { get; private set; }
+    internal int RemainingOnSave { get; private set; }
+
+    Action<SqliteTransaction> RecordDecisions(string target, string fingerprint, bool keepAll)
     {
         var draft = Draft!;
+        var movie = db.FindMovie(draft.MovieKey)!;
         var changes = draft.Learn(db);
-        var reports = db.Reports(draft.MovieKey).Where(x => !x.Reviewed && x.Track == draft.CurrentPath &&
-            x.Fingerprint == draft.Fingerprint).ToArray();
+        var reports = db.Reports(draft.MovieKey).Where(draft.Matches).ToArray();
+        if (draft.ReviewPath != "" && !reports.Any(r => r.HasReview))
+            throw new InvalidDataException("연결한 검수 대기 작업이 변경됐습니다. 검수 창을 다시 열어 주세요.");
         var token = ReviewIdentity.Track(target);
-        bool Unresolved(int i) => !draft.Confirmed(i) && draft.Picked(i) == null;
+        var origin = ReviewIdentity.Track(draft.Origin);
+        bool Unresolved(int i) => !(keepAll && pendingRows.Contains(i)) && !draft.Confirmed(i) && draft.Picked(i) == null;
         int[] keep = pinned.Where(Unresolved).Order().ToArray();
+        var outstanding = pendingRows.Where(Unresolved).ToHashSet();
+        ConfirmedOnSave = keepAll ? pendingRows.Count : draft.Reviewed;
+        bool unknown = false;
         return tx =>
         {
             if (changes != null) db.PutLocal("learning", changes, tx: tx);
             if (pinned.Count != 0)
             {
-                db.DeleteLocal("review-pins", draft.MovieKey, draftToken, tx);
+                db.DeleteLocal("review-pins", draft.MovieKey, origin, tx);
                 if (keep.Length != 0)
                     db.PutLocal("review-pins", new ReviewPins(target, draft.SourcePath, fingerprint, keep), draft.MovieKey, token, tx);
             }
-            foreach (var report in reports)
+            foreach (var report in reports.Where(r => !r.Reviewed))
             {
                 var pending = report.Waiting.Where(t => Unresolved(t.Index)).ToArray();
-                var id = report.Id.StartsWith("mark-") ? "mark-" + token : report.Id;
-                if (id != report.Id) db.DeleteLocal("reports", draft.MovieKey, report.Id, tx);
-                db.SaveReport(report with { Id = id, Track = target, Fingerprint = fingerprint,
-                    Waiting = pending, Reviewed = pending.Length == 0 }, tx);
+                bool noMap = report.HasReview && report.Waiting.Length == 0;
+                bool complete = noMap ? keepAll && unmapped.Contains(report.Id) || draft.Reviewed == original.Length :
+                    pending.Length == 0;
+                if (noMap && !complete) unknown = true;
+                outstanding.UnionWith(pending.Select(r => r.Index));
+                db.MoveReport(report, target, fingerprint, pending, complete, tx);
             }
+            // A manually edited translation may never have had a batch record.
+            // Remember its local review so a fresh scan cannot reopen accepted lines.
+            if (localCheck && reports.Length == 0 && (target != draft.CurrentPath || CaptionRequest.HasSource(movie, target)))
+            {
+                var p = db.Settings;
+                var opts = new BatchOptions(p.Lang, p.Cpu, p.Vad, -1, p.Recognition, p.Translation, true, true, false, p.ContextRadius);
+                var request = CaptionRequest.For(movie, opts) with { Source = draft.SourcePath };
+                var pending = outstanding.Order().Select(i => new ReviewLine(i, draft.Issues[i])).ToArray();
+                var local = new CaptionReport(Guid.NewGuid().ToString("N"), DateTime.UtcNow, request, movie.DisplayTitle + " · 직접 검수")
+                { Total = draft.Current.Length, First = draft.CurrentPath };
+                db.MoveReport(local, target, fingerprint, pending, pending.Length == 0, tx);
+            }
+            RemainingOnSave = unknown ? -1 : outstanding.Count;
             if (!stale) db.RemoveReview(draft.MovieKey, draftToken, tx);
         };
     }

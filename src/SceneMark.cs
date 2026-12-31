@@ -5,8 +5,11 @@ internal readonly record struct BookmarkEntry(Movie Movie, SceneMark Mark);
 
 public sealed record SceneMark(double Start, double? End, string Name)
 {
+    public string Note { get; init; } = "";
+    public int Stars { get; init; }
     internal static string Label(string value) => string.Join(" ", value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-    internal bool Valid => !string.IsNullOrWhiteSpace(Name) && Name.Length <= 100 && Name.All(c => !char.IsControl(c)) &&
+    internal bool Valid => Stars is >= 0 and <= 5 && Note != null && Note.Length <= 500 &&
+        !Note.Any(char.IsControl) && !string.IsNullOrWhiteSpace(Name) && Name.Length <= 100 && Name.All(c => !char.IsControl(c)) &&
         double.IsFinite(Start) && Start >= 0 && Start < 3600000 &&
         (End is not double b || double.IsFinite(b) && b <= 3600000 && b - Start >= .249999);
     internal string Range => SceneTime(Start) + (End is double b ? " – " + SceneTime(b) : "");
@@ -42,7 +45,7 @@ public sealed partial class Movie
 }
 public sealed partial class Library
 {
-    internal void StoreScenes(Movie m, IEnumerable<SceneMark> values)
+    internal void StoreScenes(Movie m, IEnumerable<SceneMark> values, SceneMark? previous = null, SceneMark? replacement = null)
     {
         if (!ReferenceEquals(FindMovie(m.Key), m))
             throw new InvalidOperationException("영상 정보가 바뀌었습니다. 영상을 다시 열어 주세요.");
@@ -50,9 +53,12 @@ public sealed partial class Library
         var copy = m.Copy();
         copy.Bookmarks = next.Length == 0 ? null : next;
         copy.CheckScenes();
+        var shelves = RemapShelves(m, next, previous, replacement);
         using var tx = db.BeginTransaction();
+        if (shelves != null) StageSettings(tx, p => p.Shelves = shelves);
         Save(copy, tx);
         tx.Commit();
+        if (shelves != null) Settings.Shelves = shelves;
         m.Bookmarks = copy.Bookmarks;
     }
 }

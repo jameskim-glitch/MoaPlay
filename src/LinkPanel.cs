@@ -21,10 +21,14 @@ public partial class Shell
         {
             if (ui.Busy || chosen.Count == 0) return;
             if (!CanMaintain) { w.Warn(MaintenanceHint); return; }
-            if (!Sheet.Confirm(w, "영상 경로 변경", $"체크한 영상 {chosen.Count:N0}개의 경로와 함께 이동한 자막 연결을 변경합니다. 파일명과 미리 본 경로를 확인하세요.", "연결 복구")) return;
             try
             {
-                int count = Db.RelinkMany(chosen.ToArray());
+                var selection = chosen.ToArray();
+                if (ConfirmLinkChanges(w, selection) is not { } approved) return;
+                int count = Db.RelinkMany(selection, approved);
+                if (folderChoice != "" && approved.FirstOrDefault(f => f.Old.Equals(Library.FolderName(folderChoice), StringComparison.OrdinalIgnoreCase)) is { } remapped)
+                    folderChoice = remapped.Target;
+                if (activeSmart != null) activeSmart = Pref.SmartLists.Find(x => x.Id == activeSmart.Id);
                 previousScan = null;
                 w.Finish();
                 Refresh(false);

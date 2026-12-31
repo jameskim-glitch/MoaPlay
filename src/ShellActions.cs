@@ -174,8 +174,8 @@ public partial class Shell
         }
         if (!movie.Unavailable)
         {
-            if (movie.InProgress)
-                LineButton("clock", Times.Clock(movie.Resume) + "부터 이어보기", () => OpenMovie(movie, false, movie.Resume));
+            if (movie.HasPosition)
+                LineButton("clock", Times.Clock(movie.Resume) + (movie.InProgress ? "부터 이어보기" : "부터 재생  ·  마지막 위치"), () => OpenMovie(movie, false, movie.Resume));
             LineButton("play", "처음부터 재생", () => OpenMovie(movie, false, 0));
             LineButton("bookmark", $"북마크와 챕터   ·   북마크 {movie.Scenes.Length}개", () => OpenMovie(movie, scenes: true));
             LineButton("cc", "자막 만들기 및 편집", () => OpenMovie(movie, true));
@@ -183,8 +183,13 @@ public partial class Shell
         if (movie.InProgress)
             LineButton("clock", movie.HiddenFromWatching ? "이어보기에 다시 표시" : "이어보기에서만 제거",
                 () => ChangeOneHistory(movie, movie.HiddenFromWatching ? WatchChange.Show : WatchChange.Hide));
+        if (movie.CanChangeHistory(WatchChange.Finish))
+            LineButton("check", "시청 완료로 표시", () => ChangeOneHistory(movie, WatchChange.Finish));
+        if (movie.CanChangeHistory(WatchChange.Unseen))
+            LineButton("new", "안 본 영상으로 표시  ·  이어볼 위치 초기화", () => ChangeOneHistory(movie, WatchChange.Unseen));
         if (movie.HasHistory)
             LineButton("history", "시청 기록 삭제", () => ChangeOneHistory(movie, WatchChange.Clear));
+        LineButton("plus", "내 컬렉션에 담기", () => ChooseShelf(false, [new ShelfItem(movie.Key)]));
         LineButton("info", "작품 정보 · FANZA 조회", () => ShowWork(this, movie));
         LineButton("edit", "영상 정보 편집", () => Edit(movie));
         LineButton("heart", movie.Favorite ? "즐겨찾기 해제" : "즐겨찾기 추가", () => { ToggleFavorite(movie); Refresh(false); });
@@ -236,6 +241,12 @@ public partial class Shell
         var timelinePreview = w.Body.Put(Check("재생바 위에서 장면 미리보기", Pref.TimelinePreview ?? Pref.Preview).Space(0, 15));
         var normalize = w.Body.Put(Check("음량 자동 평준화로 영상마다 다른 소리 크기 완화", Pref.NormalizeVolume).Space(0, 15));
         var resume = w.Body.Put(Check("마지막 위치에서 이어보기", Pref.Resume).Space(0, 15));
+        var remember = w.Body.Put(Check("마지막 재생 환경 기억하기", Pref.RememberPlayer).Space(0, 15));
+        w.Body.Put(Txt("창 위치와 크기, 작은 화면·전체 화면, 배속, 확대 위치, 선택한 음성을 이 PC에 기억합니다. 연속 재생 중에는 항상 유지됩니다.", 12.5, Dim, false, true).Space(0, 6));
+        int[] thresholds = [100, 98, 95, 90];
+        var finishPercent = Combo(["영상 끝까지 재생", "98% 이상", "95% 이상", "90% 이상"], Math.Max(0, Array.IndexOf(thresholds, Pref.FinishPercent)));
+        w.Body.Put(Field("시청 완료 기준", finishPercent).Space(0, 13));
+        w.Body.Put(Txt("끝부분에서 닫은 위치는 영상 메뉴에서 다시 선택할 수 있습니다.", 12.5, Dim, false, true).Space(0, 6));
         var folderTag = w.Body.Put(Check("새 영상에 바로 위 폴더 이름을 태그로 추가", Pref.FolderTag).Space(0, 15));
         var cpu = w.Body.Put(Check("자막 생성과 작품 정보 번역에 CPU만 사용", Pref.Cpu).Space(0, 15));
         var cardSize = Combo(["작게", "보통", "크게"], Pref.GridSize);
@@ -289,6 +300,9 @@ public partial class Shell
             Pref.Folders = folders;
             Pref.Cpu = cpu.IsChecked == true;
             Pref.Resume = resume.IsChecked == true;
+            Pref.FinishPercent = thresholds[finishPercent.SelectedIndex];
+            Pref.RememberPlayer = remember.IsChecked == true;
+            if (!Pref.RememberPlayer) Db.DeleteLocal("playback-pose");
             Pref.GridSize = cardSize.SelectedIndex;
             Pref.PageSize = (pageSize.SelectedIndex + 1) * 24;
             Pref.FolderTag = folderTag.IsChecked == true;

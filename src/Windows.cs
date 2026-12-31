@@ -261,6 +261,9 @@ public static class Editing
         var title = Input(initialTitle);
         var code = Input(initialCode);
         var studio = Input(initialStudio);
+        string initialRelease = movie.CatalogDate;
+        var released = Input(initialRelease);
+        released.MaxLength = 10;
         var actors = Input(string.Join(", ", initialCast));
         var description = Input(initialPlot, 88);
         description.AcceptsReturn = true;
@@ -300,9 +303,12 @@ public static class Editing
         var favorite = ratings.Put(Check("즐겨찾기", movie.Favorite).Space(0, 20), 1);
         w.Body.Put(Rule().Space(0, 18, 0, 13));
         w.Body.Put(Txt(movie.FilePath, 12.5, Dim, false, true));
+        w.Body.Put(Field("출시일  ·  연도 또는 날짜", released.Placeholder("2026 또는 2026-01-31")).Space(0, 14));
         w.Option("취소");
         w.Option("저장", () =>
         {
+            if (released.Text.Trim() != initialRelease && released.Text.Trim() != "" && AdvancedRules.ParseDate(released.Text.Trim(), false) == null)
+            { w.Warn("출시일을 연도 또는 연-월-일로 입력하세요."); return; }
             if (title.Text.Trim() == "")
             {
                 w.Warn("제목을 입력하세요.");
@@ -310,7 +316,7 @@ public static class Editing
             }
             var cast = Times.Names(actors.Text);
             bool changedCode = initialCode != code.Text.Trim();
-            bool modified = initialTitle != title.Text.Trim() || changedCode || initialStudio != studio.Text.Trim() || initialPlot != description.Text.Trim() ||
+            bool modified = released.Text.Trim() != initialRelease || initialTitle != title.Text.Trim() || changedCode || initialStudio != studio.Text.Trim() || initialPlot != description.Text.Trim() ||
                           !initialCast.SequenceEqual(cast) || !initialTags.SequenceEqual(Times.Names(tags.Text));
             var copy = movie.Copy();
             copy.Edited |= modified;
@@ -332,6 +338,7 @@ public static class Editing
                     copy.CodeFixed = true;
                     copy.MatchNote = "";
                 }
+                if (initialRelease != released.Text.Trim()) copy.ReleaseDate = released.Text.Trim();
                 if (initialStudio != studio.Text.Trim())
                     copy.Studio = studio.Text.Trim();
                 if (initialPlot != description.Text.Trim())
@@ -352,6 +359,7 @@ public static class Editing
                 movie.InvalidateCover();
             movie.CopyInfo(copy);
             movie.Studio = copy.Studio;
+            movie.ReleaseDate = copy.ReleaseDate;
             movie.Edited = copy.Edited;
             movie.Actors = copy.Actors;
             movie.Tags = copy.Tags;

@@ -160,7 +160,7 @@ public sealed partial class Movie
         get; set;
     }
     [JsonIgnore] public string Name => Path.GetFileNameWithoutExtension(FilePath);
-    [JsonIgnore] public bool InProgress => Resume >= 1 && (Duration <= 0 || (Resume < Duration - 2 && Resume < Duration * .98));
+    [JsonIgnore] public bool InProgress => ViewingState is WatchState.Watching or WatchState.Rewatching;
     [JsonIgnore] public string LengthLabel => Times.Clock(Duration);
     [JsonIgnore] public string Quality => Height switch { >= 2100 => "4K", >= 1400 => "QHD", >= 1000 => "FHD", >= 700 => "HD", > 0 => $"{Height}p", _ => Path.GetExtension(FilePath).TrimStart('.').ToUpperInvariant() };
     [JsonIgnore] public bool Captioned => Subtitle.Length > 0;
@@ -195,6 +195,7 @@ public sealed partial class Movie
                 Title = incoming.Title;
             if (incoming.Description != "")
                 Description = incoming.Description;
+            if (!string.IsNullOrEmpty(incoming.ReleaseDate)) ReleaseDate = incoming.ReleaseDate;
             if (incoming.Studio != "")
                 Studio = incoming.Studio;
             if (incoming.Actors.Length > 0)
@@ -254,11 +255,11 @@ public static class Times
 
 public enum Section
 {
-    All, Watching, Unwatched, Favorites, Captioned, Rated, NoCaption, Offline, Bookmarks
+    All, Watching, Unwatched, Favorites, Captioned, Rated, NoCaption, Offline, Bookmarks, Completed
 }
 public enum Order
 {
-    Added, Recent, PlaysDesc, PlaysAsc, Stars, Title, Longest
+    Added, Recent, PlaysDesc, PlaysAsc, Stars, Title, Longest, Manual
 }
 public enum WorkState
 {
@@ -266,16 +267,36 @@ public enum WorkState
 }
 public record Filter(string Query = "", string Actor = "", string Tag = "", int? Min = null, int? Max = null, int Stars = 0, Section Scope = Section.All, Order Sort = Order.Added, string Folder = "", string ExactActor = "", string ExactTag = "", WorkState Work = WorkState.All, string PersonKey = "")
 {
-    string[] QueryTerms() => Query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-        .Select(s => Times.Normal(s).TrimStart('#')).Where(s => s.Length > 0).ToArray();
+    public string[]? TagSources { get; init; }
+    public SavedTag[]? BoundTerms { get; init; }
+    internal IEnumerable<string> ExactWords() => QueryTerms(true)
+        .Concat(Times.Names(More.TagsAny).Select(GenreTerms.Key))
+        .Concat(Times.Names(More.TagsNot).Select(GenreTerms.Key))
+        .Concat(More.ExactAllTags ? Times.Names(Tag).Select(GenreTerms.Key) : [])
+        .Where(t => t.Length > 0).Distinct(StringComparer.Ordinal);
+    internal string TagChanges() => string.Join(", ", (BoundTerms ?? [])
+        .Where(t => t.Current != "" && GenreTerms.Key(t.Current) != t.Text).Select(t => t.Text + " → " + t.Current));
+    public AdvancedRules More { get; init; } = new();
+    public string ShelfId { get; init; } = "";
+    ShelfItem[]? Shelf(IEnumerable<Movie> items) => ShelfId == "" ? null :
+        items.FirstOrDefault()?.Options?.Shelves.Find(s => s.Id == ShelfId)?.Items ?? [];
+    string[] QueryTerms(bool tags = false) => Query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+        .Select(Times.Normal).Where(t => t.StartsWith('#') == tags && t.TrimStart('#').Length > 0)
+        .Select(t => tags ? GenreTerms.Key(t) : t).ToArray();
 
     // Match film metadata once. Remaining terms must belong to one specific
     // bookmark, not to different bookmarks in the same movie.
-    internal List<BookmarkEntry> ApplyBookmarks(IEnumerable<Movie> items, out List<Movie> movies)
+    internal List<BookmarkEntry> ApplyBookmarks(IEnumerable<Movie> items, out List<Movie> movies, bool sort = true)
     {
         var tokens = QueryTerms();
-        var sorted = (this with { Query = "", Scope = Section.Bookmarks }).Apply(items);
+        string tagQuery = string.Join(" ", QueryTerms(true).Select(x => "#" + x));
+        var sorted = (this with { Query = tagQuery, Scope = Section.Bookmarks }).Apply(items, sort);
         var entries = new List<BookmarkEntry>();
+        var shelf = Shelf(sorted);
+        // A movie collection narrows the films, while a scene collection
+        // additionally narrows which of each film's marks can be selected.
+        var selected = shelf is { Length: > 0 } && shelf[0].Start.HasValue
+            ? shelf.Select((item, index) => (item, index)).ToDictionary(x => x.item, x => x.index) : null;
         movies = [];
         foreach (var m in sorted)
         {
@@ -288,9 +309,10 @@ public record Filter(string Query = "", string Actor = "", string Tag = "", int?
             }
             foreach (var mark in m.Scenes)
             {
+                if (selected != null && !selected.ContainsKey(ShelfItem.From(m, mark))) continue;
                 if (terms.Length != 0)
                 {
-                    string label = Times.Normal(mark.Name + "\n" + mark.Range);
+                    string label = Times.Normal(mark.Name + "\n" + mark.Range + "\n" + mark.Note);
                     if (!terms.All(label.Contains))
                         continue;
                 }
@@ -299,17 +321,25 @@ public record Filter(string Query = "", string Actor = "", string Tag = "", int?
             if (entries.Count != before)
                 movies.Add(m);
         }
+        if (sort && selected != null && Sort == Order.Manual)
+            entries = entries.OrderBy(x => selected[ShelfItem.From(x.Movie, x.Mark)]).ToList();
         return entries;
     }
-    public List<Movie> Apply(IEnumerable<Movie> items)
+    public List<Movie> Apply(IEnumerable<Movie> items, bool sort = true)
     {
         var tokens = QueryTerms();
+        var requestedTags = QueryTerms(true);
+        var bound = BoundTerms?.ToDictionary(t => t.Text, t => t.Sources.ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+        var advanced = More == AdvancedRules.Empty ? null : More.Compile(bound);
+        var order = Shelf(items)?.Select(x => x.Key).Distinct().Select((key, i) => (key, i)).ToDictionary(x => x.key, x => x.i);
         var actors = Times.Names(Actor).Select(Times.Normal).ToArray();
         var tags = Times.Names(Tag).Select(GenreTerms.Key).Where(t => t.Length > 0).ToArray();
         string folderPrefix = Folder.Length == 0 ? "" : Folder.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var sources = TagSources?.ToHashSet(StringComparer.Ordinal);
         string tagKey = ExactTag.Length == 0 ? "" : GenreTerms.Key(ExactTag);
         bool Match(Movie v)
         {
+            if (order != null && !order.ContainsKey(v.Key)) return false;
             if (!InSection(v, Scope) || v.Plays < Min || v.Plays > Max || v.Rating < Stars)
                 return false;
             bool workMatch = Work switch
@@ -330,15 +360,19 @@ public record Filter(string Query = "", string Actor = "", string Tag = "", int?
                 return false;
             if (folderPrefix.Length > 0 && !v.FilePath.StartsWith(folderPrefix, StringComparison.OrdinalIgnoreCase))
                 return false;
+            if (folderPrefix.Length > 0 && More.DirectOnly && v.FilePath.AsSpan(folderPrefix.Length).IndexOf(Path.DirectorySeparatorChar) >= 0)
+                return false;
+            if (advanced != null && !advanced(v) || !v.ExactTags(requestedTags, false, bound))
+                return false;
             if (PersonKey != "" && !v.IncludesPerson(PersonKey))
                 return false;
             if (ExactActor != "" && !v.HasActorLabel(ExactActor))
                 return false;
-            if (ExactTag != "" && !v.MatchesTagLabel(tagKey))
+            if (ExactTag != "" && (sources == null ? !v.MatchesTagLabel(tagKey) : !v.LinkedTags().Any(g => g.Sources.Any(sources.Contains))))
                 return false;
             if (actors.Length > 0 && !v.MatchesActors(actors))
                 return false;
-            if (tags.Length > 0 && !v.MatchesTags(tags))
+            if (tags.Length > 0 && !(More.ExactAllTags ? v.ExactTags(tags, false, bound) : v.MatchesTags(tags)))
                 return false;
             if (tokens.Length == 0)
                 return true;
@@ -349,8 +383,10 @@ public record Filter(string Query = "", string Actor = "", string Tag = "", int?
             return true;
         }
         var filtered = items.Where(Match);
+        if (!sort) return filtered.ToList();
         var result = Sort switch
         {
+            Order.Manual when order != null => filtered.OrderBy(x => order[x.Key]),
             Order.Recent => filtered.OrderByDescending(x => x.LastPlayed),
             Order.PlaysDesc => filtered.OrderByDescending(x => x.Plays),
             Order.PlaysAsc => filtered.OrderBy(x => x.Plays),
@@ -366,7 +402,8 @@ public record Filter(string Query = "", string Actor = "", string Tag = "", int?
         Section.Offline => v.Unavailable,
         Section.Bookmarks => v.Scenes.Length != 0,
         Section.Watching => v.OnWatchingList,
-        Section.Unwatched => v.Plays == 0,
+        Section.Unwatched => v.ViewingState == WatchState.Unseen,
+        Section.Completed => v.ViewingState == WatchState.Completed,
         Section.Favorites => v.Favorite,
         Section.Captioned => v.Captioned,
         Section.Rated => v.Rating > 0,
@@ -375,10 +412,12 @@ public record Filter(string Query = "", string Actor = "", string Tag = "", int?
     };
 }
 
-public sealed class Preferences
+public sealed partial class Preferences
 {
     public double Volume { get; set; } = 65;
     public bool NormalizeVolume { get; set; }
+    public int FinishPercent { get; set; } = 100;
+    public bool RememberPlayer { get; set; }
     public List<SmartList> SmartLists { get; set; } = [];
     public bool Muted
     {
@@ -458,7 +497,7 @@ public sealed partial class Library : IDisposable
             Settings = JsonSerializer.Deserialize<Preferences>(pref) ?? new();
         CheckTerms(Settings.GenreNames);
         _ = new TranslationTerms(Settings.TranslationTerms);
-        SmartList.Validate(Settings.SmartLists);
+        Settings.CheckLists();
         Words = new Wording(Settings.WordRules);
         ReadBook();
         cmd.CommandText = "SELECT doc FROM items";
@@ -622,7 +661,18 @@ public sealed partial class Library : IDisposable
     }
     public void Remove(Movie v)
     {
-        Run("DELETE FROM items WHERE k=$k; DELETE FROM workspace_data WHERE movie=$k", ("$k", v.Key));
+        if (!ReferenceEquals(FindMovie(v.Key), v)) return;
+        var shelves = RemapShelves(v, null);
+        UpdateWorkspace(tx =>
+        {
+            using var cmd = db.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "DELETE FROM items WHERE k=$k; DELETE FROM workspace_data WHERE movie=$k";
+            cmd.Parameters.AddWithValue("$k", v.Key);
+            cmd.ExecuteNonQuery();
+            if (shelves != null) StageSettings(tx, p => p.Shelves = shelves);
+        });
+        if (shelves != null) Settings.Shelves = shelves;
         Items.Remove(v);
         byKey.Remove(v.Key);
         ActorsIndex.Invalidate();
@@ -632,7 +682,7 @@ public sealed partial class Library : IDisposable
     {
         data.People.Check();
         _ = new TranslationTerms(data.Settings.TranslationTerms);
-        SmartList.Validate(data.Settings.SmartLists);
+        data.Settings.CheckLists();
         var nextWords = new Wording(data.Settings.WordRules);
         using var tx = db.BeginTransaction();
         using var cmd = db.CreateCommand();

@@ -128,13 +128,13 @@ public sealed partial class Movie
     // The synopsis can span several hundred Japanese and Korean characters.
     // Normalize once per version of the text rather than once per search keystroke.
     readonly record struct SearchKey(string Path, string Title, string Code, string Studio, string Plot,
-        bool Fixed, bool Keep, string[] Actors, string[] Tags, string[] Hidden, Dictionary<string, string[]> Aliases, WorkInfo? Info, string[] Excluded, IReadOnlyDictionary<string, string>? Terms, ActorDirectory? Directory, int DirectoryRevision, Wording Rules, SceneMark[]? Marks);
+        bool Fixed, bool Keep, string[] Actors, string[] Tags, string[] Hidden, Dictionary<string, string[]> Aliases, WorkInfo? Info, string[] Excluded, IReadOnlyDictionary<string, string>? Terms, TagCatalog? TagRules, ActorDirectory? Directory, int DirectoryRevision, Wording Rules, SceneMark[]? Marks);
     SearchKey indexed;
     string? searchable;
     string movieText = "";
     internal string SearchText(bool includeScenes = true)
     {
-        var current = new SearchKey(FilePath, Title, Code, Studio, Description, TitleFixed, KeepWording, Actors, Tags, HiddenCredits, Aliases, Online, HiddenGenres, GenreNames, DirectoryIndex, DirectoryIndex?.Revision ?? 0, Words, Bookmarks);
+        var current = new SearchKey(FilePath, Title, Code, Studio, Description, TitleFixed, KeepWording, Actors, Tags, HiddenCredits, Aliases, Online, HiddenGenres, GenreNames, Options?.Tags, DirectoryIndex, DirectoryIndex?.Revision ?? 0, Words, Bookmarks);
         if (searchable != null && indexed == current)
             return includeScenes ? searchable : movieText;
         string?[] fields = [DisplayTitle,Title,Code,Name,DisplayStudio,Online?.Maker,Online?.TitleJa,Online?.TitleKo,
@@ -142,7 +142,7 @@ public sealed partial class Movie
             Words.Clean(Online?.TitleJa??""),Words.Clean(Online?.PlotJa??""),Online==null?"":Words.Title(Online),Online==null?"":Words.Plot(Online)];
         var words = fields.Concat(AllActorNames).Concat(AllTagNames).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal);
         movieText = Times.Normal(string.Join("\n", words));
-        searchable = Scenes.Length == 0 ? movieText : movieText + "\n" + Times.Normal(string.Join("\n", Scenes.Select(s => s.Name)));
+        searchable = Scenes.Length == 0 ? movieText : movieText + "\n" + Times.Normal(string.Join("\n", Scenes.Select(s => s.Name + "\n" + s.Note)));
         indexed = current;
         return includeScenes ? searchable : movieText;
     }

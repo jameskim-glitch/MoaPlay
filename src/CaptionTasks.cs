@@ -65,6 +65,45 @@ public sealed partial class CaptionTasks
     public event Action? Changed;
     public event Action<Movie, string>? Finished;
     internal event Action<BatchEnd>? BatchFinished;
+    // Completion and a later review are separate operations. Reconcile only
+    // the tickets for this film after the review's transaction has committed.
+    internal event Action? HistoryChanged;
+    void NotifyHistory()
+    {
+        try { HistoryChanged?.Invoke(); }
+        catch (Exception ex) { Paths.Log("refresh-history", ex); }
+    }
+
+    internal void ReviewUpdated(string movieKey)
+    {
+        // UI refresh must not convert a committed write into a failed save.
+        try { RefreshTickets(movieKey); }
+        catch (Exception ex) { Paths.Log("refresh-tickets", ex); }
+        NotifyHistory();
+    }
+
+    void RefreshTickets(string movieKey)
+    {
+        bool changed = false;
+        foreach (var ticket in Items.Where(t => t.Key == movieKey &&
+                     t.State is CaptionState.Saved or CaptionState.Review))
+        {
+            var latest = db.Local<CaptionReport>("reports", movieKey, ticket.Outcome.Id);
+            if (latest == null) continue;
+            var state = latest.HasReview ? CaptionState.Review : CaptionState.Saved;
+            if (state != ticket.State)
+            {
+                int delta = state == CaptionState.Review ? 1 : -1;
+                reviewCount += delta;
+                savedCount -= delta;
+            }
+            ticket.Outcome = latest;
+            ticket.Set(state, latest.Reviewed ? $"검수 완료   ·   전체 {latest.Total:N0}줄" :
+                latest.Waiting.Length != 0 ? $"미확인 {latest.Waiting.Length:N0}줄   ·   전체 {latest.Total:N0}줄" : ticket.Detail);
+            changed = true;
+        }
+        if (changed) Changed?.Invoke();
+    }
     public bool Busy => cancel != null || InBatch;
     public string CurrentKey { get; private set; } = "";
     public string Label { get; private set; } = "";
@@ -219,8 +258,13 @@ public sealed partial class CaptionTasks
     {
         if (!ticket.Published && db.FindMovie(ticket.Key) != null)
         {
-            var record = ticket.Outcome with { Request = ticket.Request, State = state, Detail = text,
-                Seconds = Current == ticket ? batchPace.Elapsed : 0 };
+            var record = ticket.Outcome with
+            {
+                Request = ticket.Request,
+                State = state,
+                Detail = text,
+                Seconds = Current == ticket ? batchPace.Elapsed : 0
+            };
             db.SaveReport(record);
             ticket.Outcome = record;
             ticket.Published = true;
@@ -236,6 +280,7 @@ public sealed partial class CaptionTasks
             case CaptionState.Stopped: stoppedCount++; break;
             case CaptionState.Failed: failedCount++; break;
         }
+        NotifyHistory();
     }
     void CompleteBatch()
     {
@@ -266,7 +311,7 @@ public sealed partial class CaptionTasks
                 }
                 else
                     await Process(item, ticket.Request.Options.Job(item.FilePath) with
-                        { Offset = ticket.Request.Offset, Length = ticket.Request.Length }, ticket.Request.Options.Korean, ticket);
+                    { Offset = ticket.Request.Offset, Length = ticket.Request.Length }, ticket.Request.Options.Korean, ticket);
                 Current = null;
                 if (leaving) return;
                 // Give input, playback and cancellation a turn between short/invalid files.
@@ -376,8 +421,14 @@ public sealed partial class CaptionTasks
             string file = primaryTrack?.File ?? db.SaveCaptionCopy(m, cues, lang);
             bool use = (m.Subtitle, m.SubHidden, m.SubDelay) == selection && PreserveEditor?.Invoke(m) != true;
             CaptionRequest? next = !translating && korean && ticket != null
-                ? ticket.Request with { Source = file, ResumeTranslation = true, BeforeRepair = previous?.File,
-                    Repairs = record.Repairs, SpeechWarnings = audioWarnings } : null;
+                ? ticket.Request with
+                {
+                    Source = file,
+                    ResumeTranslation = true,
+                    BeforeRepair = previous?.File,
+                    Repairs = record.Repairs,
+                    SpeechWarnings = audioWarnings
+                } : null;
             string note = remaining > 0 ? $" · 원문 잔여 {remaining:N0}줄" : "";
             var label = $"{text}   ·   {stamp}{range}{note}";
             SubtitleTrack? modelTrack = null;
@@ -388,10 +439,17 @@ public sealed partial class CaptionTasks
                 label = automatic ? $"한국어 번역 · 자동 검수 {changed:N0}줄 개선   ·   {stamp}{range}{note}" :
                     $"{text} · 사전 적용 {changed:N0}줄   ·   {stamp}{range}{note}";
             }
-            record = record with { Request = ticket?.Request ?? record.Request, Total = cues.Count(), Track = file,
-                First = modelTrack?.File ?? file, Models = [.. usedModels], Seconds = batchPace.Elapsed,
+            record = record with
+            {
+                Request = ticket?.Request ?? record.Request,
+                Total = cues.Count(),
+                Track = file,
+                First = modelTrack?.File ?? file,
+                Models = [.. usedModels],
+                Seconds = batchPace.Elapsed,
                 State = remaining > 0 || record.Waiting.Length > 0 ? CaptionState.Review : CaptionState.Saved,
-                BeforeRepair = previous?.File ?? record.BeforeRepair };
+                BeforeRepair = previous?.File ?? record.BeforeRepair
+            };
             if (ticket != null) ticket.Outcome = record;
             db.CommitCaption(m, label, file, translating ? original : null, use, ticket, next, modelTrack: modelTrack,
                 report: translating || !korean ? record : null, priorOriginal: previous);
@@ -401,8 +459,12 @@ public sealed partial class CaptionTasks
         }
         try
         {
-            string recognitionName = job.Recognition switch { RecognitionMode.Large => "Whisper large-v3",
-                RecognitionMode.Detailed => "Whisper turbo 정밀", _ => "Whisper turbo" };
+            string recognitionName = job.Recognition switch
+            {
+                RecognitionMode.Large => "Whisper large-v3",
+                RecognitionMode.Detailed => "Whisper turbo 정밀",
+                _ => "Whisper turbo"
+            };
             pace.Begin(recognitionName, false);
             Report("자막 작업을 시작합니다", 0);
             var rows = job.TranslateLines;
@@ -555,14 +617,23 @@ public sealed partial class CaptionTasks
                         var m = Target();
                         string file = db.SaveCaptionCopy(m, first, "ko");
                         string label = $"한국어 번역 · {model}   ·   {stamp}{range}" + (initialFlags > 0 ? $" · 원문 잔여 {initialFlags:N0}줄" : "");
-                        var next = ticket.Request with { Source = original, ResumeTranslation = true,
-                            Primary = new(file, signature, ReviewIdentity.Content(rows, first)) };
+                        var next = ticket.Request with
+                        {
+                            Source = original,
+                            ResumeTranslation = true,
+                            Primary = new(file, signature, ReviewIdentity.Content(rows, first))
+                        };
                         db.CommitCaption(m, label, file, original, false, ticket, next);
                         primaryTrack = m.Tracks[^1];
                     }
                     if (primaryTrack != null)
-                        record = record with { Total = first.Length, First = primaryTrack.File, Track = primaryTrack.File,
-                            Fingerprint = ReviewIdentity.Content(rows, first) };
+                        record = record with
+                        {
+                            Total = first.Length,
+                            First = primaryTrack.File,
+                            Track = primaryTrack.File,
+                            Fingerprint = ReviewIdentity.Content(rows, first)
+                        };
                     quality = await Refine(translation, rows, first, passes,
                         db.Settings.MakeGlossaryCopy ? entries : [], profile, run, ct, name => usedModels.Add(name));
                 }
@@ -580,9 +651,16 @@ public sealed partial class CaptionTasks
                         g.First().Issue, string.Join(" · ", g.Where(x => x.Note != "").Select(x => x.Note)))).OrderBy(i => i.Index).ToArray();
                 var mark = await Task.Run(() => ReviewIdentity.Content(rows, final), ct);
                 await run.Continue(ct);
-                record = record with { Total = rows.Length, Waiting = issues, Replaced = edited.Changed,
+                record = record with
+                {
+                    Total = rows.Length,
+                    Waiting = issues,
+                    Replaced = edited.Changed,
                     Retried = quality?.Candidates.Select(c => c.Index).Distinct().Count() ?? 0,
-                    Candidates = quality?.Candidates ?? [], Settings = quality?.Settings ?? [], Fingerprint = mark };
+                    Candidates = quality?.Candidates ?? [],
+                    Settings = quality?.Settings ?? [],
+                    Fingerprint = mark
+                };
                 int remaining = issues.Count(line => line.Issue.HasFlag(ReviewIssue.Original));
                 if (quality == null) remaining = Math.Max(remaining, track.OriginalCount);
                 SaveTrack(first, "한국어 번역 · " + model, "ko", remaining, edited.Copy, edited.Changed, quality != null);

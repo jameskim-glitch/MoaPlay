@@ -27,8 +27,15 @@ public static partial class UiAudit
             File.Copy(film.FilePath, same);
             await RunSceneFF("-i", film.FilePath, "-vf", "scale=320:180", "-c:v", "mpeg4", "-q:v", "6", "-threads", "2", smaller);
             await RunSceneFF("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=12", "-t", "8", "-c:v", "mpeg4", "-threads", "1", different);
-            Movie Add(string title, string path, int rating = 5) => new Movie { FilePath = path, Title = title, Duration = 8,
-                Actors = ["하늘"], Tags = ["산책", "풍경"], Rating = rating };
+            Movie Add(string title, string path, int rating = 5) => new Movie
+            {
+                FilePath = path,
+                Title = title,
+                Duration = 8,
+                Actors = ["하늘"],
+                Tags = ["산책", "풍경"],
+                Rating = rating
+            };
             var all = new[] { Add("01 호숫가의 하루", film.FilePath), Add("02 오래된 사본", same),
                 Add("03 호수로 가는 길", smaller, 4), Add("04 다른 풍경", different, 2) };
             db.Import(all);
@@ -153,7 +160,7 @@ public static partial class UiAudit
                 shell.PlayerWindow.Movie == all[2], "natural end advances once and skips missing item", 20000);
             var player = shell.PlayerWindow!;
             player.engine!.Paused = true;
-            Check(!first.IsVisible && all[0].Plays == 1 && list.Movies(all).Count == 2 && player.PlayingList!.Keys.Length == 3,
+            Check(!first.IsVisible && all[0].Plays == 1 && list.Movies(all).Count == 2 && player.PlayingList!.Entries.Length == 3,
                 "frozen play order while live filter removes watched item");
             player.SkipList(-1);
             await Until(() => shell.PlayerWindow is { PlayingList.Index: 0, engine.Loaded: true }, "manual previous skips missing item");

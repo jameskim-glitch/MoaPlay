@@ -166,14 +166,15 @@ public sealed class Player : IDisposable
         var full = Path.GetFullPath(path);
         return full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
     }
-    public void Open(string path, double start, bool pause = false)
+    public void Open(string path, double start, bool pause = false, double? end = null)
     {
         if (!Path.IsPathFullyQualified(path) || !File.Exists(path))
             throw new IOException("영상의 원래 위치를 찾을 수 없습니다.");
         Loaded = false;
         Error = "";
         Paused = pause;
-        if (!Command("loadfile", NativePath(path), "replace", "-1", "start=" + Media.Num(Math.Max(0, start))))
+        if (!Command("loadfile", NativePath(path), "replace", "-1", "start=" + Media.Num(Math.Max(0, start)) +
+            (end.HasValue ? ",end=" + Media.Num(end.Value) : "")))
             throw new IOException("영상 재생을 시작하지 못했습니다.");
     }
     public void Pump()

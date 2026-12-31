@@ -85,7 +85,7 @@ internal sealed partial class TranslationCompare
         int count = editable ? scope.Count(Targets.Contains) : scope.Length;
         compare.IsEnabled = count > 0 && columns.Count > 0;
         UpdateReviewTools(count);
-        save.IsEnabled = !Busy && Draft is { Count: > 0 } or { Reviewed: > 0 };
+        save.IsEnabled = !Busy && Draft != null && (HasDecisions || CanKeepAll);
         if (editable)
         {
             int pages = Math.Max(1, (scope.Length + PageSize - 1) / PageSize);
@@ -97,12 +97,17 @@ internal sealed partial class TranslationCompare
             summary.Text = $"범위 {scope.Length:N0}줄 중 {count:N0}줄 체크";
             changed.Text = $"전체 변경 {Draft!.Count:N0}줄";
             if (!stale)
-                progressText.Text = $"확인 {Draft.Reviewed:N0} / {original.Length:N0}줄  ·  미확인 {pendingRows.Count(i => !Draft.Confirmed(i)):N0}줄  ·  자동 저장";
+                progressText.Text = $"확인 {Draft.Reviewed:N0} / {original.Length:N0}줄  ·  " +
+                    (unmapped.Count > 0 ? "미확인 줄 번호 없음" : $"미확인 {pendingRows.Count(i => !Draft.Confirmed(i)):N0}줄") + "  ·  자동 저장";
             changed.ToolTip = "다른 페이지와 범위에서 고른 번역도 모두 새 자막에 저장됩니다.";
             compare.Content = count > 0 ? $"{count:N0}줄 재번역" : "선택 재번역";
             compare.ToolTip = "현재 검수 범위에서 체크한 줄만 번역합니다. 같은 조건으로 완료한 결과는 다시 씁니다.";
-            save.Content = Draft.Count == 0 && Draft.Reviewed > 0 ? "확인 결과 저장" : "새 자막 저장 및 적용";
-            save.ToolTip = Draft.Count == 0 ? "기존 자막 그대로 확인한 줄을 기록합니다.   Ctrl+S" : $"총 {original.Length:N0}줄 중 고른 {Draft.Count:N0}줄만 바꿔 새 자막으로 저장합니다.   Ctrl+S";
+            save.Content = Draft.Count > 0 ? "새 자막 저장 및 적용" : Draft.Reviewed > 0 ? "확인 결과 저장" :
+                CanKeepAll ? "기존 번역으로 검수 완료" : "새 자막 저장 및 적용";
+            save.ToolTip = Draft.Count > 0 ? $"고른 {Draft.Count:N0}줄을 바꾼 새 자막을 적용합니다. 남은 미확인 줄은 검수 대기에 남습니다.   Ctrl+S" :
+                Draft.Reviewed > 0 ? "새 자막 사본 없이 확인한 줄만 기록합니다.   Ctrl+S" :
+                CanKeepAll ? "현재 검수의 미확인 대사를 기존 번역으로 승인합니다. 사본을 만들지 않습니다.   Ctrl+S" :
+                "기존 번역을 눌러 확인하거나 다른 번역을 골라 주세요.";
             compare.Background = Paint(save.IsEnabled ? Deep : Green);
             compare.Foreground = Paint(save.IsEnabled ? Green : "#09251F");
             save.Background = Paint(save.IsEnabled ? Green : Deep);
@@ -172,6 +177,9 @@ internal sealed partial class TranslationCompare
         if (columns.Count == 0) SetStatus("비교할 모델을 선택하세요. 자막 모델 관리에서 파일을 연결할 수 있습니다.", true);
         else if (Draft == null) SetStatus("한 번에 한 모델씩 이 PC에서 번역합니다. 이 창에서 완료된 결과는 유지됩니다.");
         else if (filter == TermsFilter) SetStatus("사전 제안 또는 적용 전 번역을 눌러 한 줄씩 고를 수 있습니다.");
+        else if (reviewedBefore && !HasDecisions && filter == Suspicious)
+            SetStatus("이미 검수를 마친 자막입니다. 의심 구간은 자동 검사에서 참고용으로 표시한 대사입니다.");
+        else if (CanKeepAll && !HasDecisions) SetStatus("기존 번역을 눌러 확인하거나 새 번역을 고르세요. 체크는 재번역할 줄을 선택합니다.");
         else SetStatus("체크한 줄만 재번역합니다. 직접 고른 번역은 자동 선택해도 유지합니다.");
         grid = (Draft == null ? "1.16*" : "1.42* 1.13*") + string.Concat(columns.Keys.Select(_ => " *"));
         var headings = GridOf(grid);
@@ -180,7 +188,7 @@ internal sealed partial class TranslationCompare
             Col(Txt(label, 14, color, true, true).Hint(label), Txt(hint, 12.5, Soft).Space(0, 4).Hint(hint)).Space(11, 9, 7, 9);
         headings.Put(Heading("원문", Draft == null ? "시작 시각 · 대사" : "체크한 줄만 재번역"));
         int col = 1;
-        if (Draft != null) headings.Put(Heading("기존 번역", "클릭하면 원래대로"), col++);
+        if (Draft != null) headings.Put(Heading("기존 번역", "눌러서 확인 또는 되돌리기"), col++);
         foreach (var (mode, column) in columns)
         {
             var top = headings.Put(Heading(VisibleName(mode), "", Green), col++);
@@ -198,6 +206,14 @@ internal sealed partial class TranslationCompare
         rows.Children.Clear();
         if (scope.Length == 0)
         {
+            if (Filter?.SelectedIndex == PendingFilter && HasDecisions)
+            {
+                rows.Put(Col(Head("미확인 대사를 모두 검토했습니다.", 16),
+                    Txt("아래 저장 버튼을 누르면 검수 결과가 작업 목록에 반영됩니다.", 14, Soft).Space(0, 6),
+                    Btn("전체 자막 보기", () => Filter.SelectedIndex = All, "active").Space(0, 14).At(HorizontalAlignment.Left))
+                    .At(HorizontalAlignment.Center).Space(0, 24));
+                return;
+            }
             string message = Filter?.SelectedIndex switch
             {
                 Suspicious => "자동 검사에서 의심 구간을 찾지 못했습니다.",
@@ -354,24 +370,27 @@ internal sealed partial class TranslationCompare
     {
         var draft = Draft!;
         var choice = name == null ? null : new ReviewDraft.Choice(name, text);
-        bool selected = draft.Picked(i) == choice;
-        bool canPick = choice == null || draft.CanChoose(i, text);
         bool same = text == draft.Current[i].Text;
+        bool selected = same ? draft.Picked(i) == null && draft.Confirmed(i) :
+            draft.Picked(i) == choice;
+        bool canPick = same || draft.CanChoose(i, text);
         bool savedChoice = choice != null && (name!.StartsWith("저장본") || !columns.Any(kv =>
             CaptionModels.Name(kv.Key) == name && kv.Value.Values.GetValueOrDefault(i)?.Text == text));
-        string label = selected ? (choice == null ? "유지" : savedChoice ? "✓ " + name : "✓ 선택함") :
-            choice == null ? "되돌리기" : same ? "기존과 동일" : !canPick ? "원문 남음" : savedChoice ? name! : "이 번역 선택";
+        string label = selected ? (same ? "✓ 기존 번역 확인" : savedChoice ? "✓ " + name : "✓ 선택함") :
+            choice == null ? draft.Picked(i) == null ? "기존 번역 확인" : "기존 번역으로 되돌리기" :
+            same ? "기존과 동일 · 눌러 확인" : !canPick ? "원문 남음" : savedChoice ? name! : "이 번역 선택";
         label = Mask(label);
-        var body = Col(Txt(label, 12, selected && choice != null ? Green : !same && !canPick ? Amber : Dim, true));
+        var body = Col(Txt(label, 12, selected || same ? Green : !canPick ? Amber : Dim, true));
         body.Put(Txt(text, 14, canPick || same ? White : Amber, false, true).Space(0, 4)).LineHeight = 21;
-        var button = Btn(body, () => { if (canPick && !selected) Choose(i, choice); }, "ghost", null, double.NaN);
+        bool selectable = canPick && (!selected || !draft.Confirmed(i));
+        var button = Btn(body, () => { if (selectable) Choose(i, same ? null : choice); }, "ghost", null, double.NaN);
         button.VerticalAlignment = VerticalAlignment.Top;
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.Padding = new(9, 7, 9, 8);
         button.BorderThickness = new(1);
-        button.Background = Paint(selected && choice != null ? Deep : "Transparent");
-        button.BorderBrush = Paint(selected && choice != null ? Green : choice != null && canPick ? Line : "Transparent");
-        button.Focusable = canPick && !selected;
+        button.Background = Paint(selected ? Deep : "Transparent");
+        button.BorderBrush = Paint(selected ? Green : canPick ? Line : "Transparent");
+        button.Focusable = selectable;
         if (!button.Focusable) button.Cursor = System.Windows.Input.Cursors.Arrow;
         button.Hint($"{i + 1}번 줄 · {Mask(name ?? "기존 번역")} · {label}\n{text}");
         return button;

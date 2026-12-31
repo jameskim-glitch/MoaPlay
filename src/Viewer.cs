@@ -39,10 +39,10 @@ public partial class Viewer : FrameWindow
     readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromMilliseconds(165) };
     readonly DispatcherTimer clickTimer = new() { Interval = TimeSpan.FromMilliseconds(225) };
     readonly Viewing view = new();
-    readonly double start;
+    double start;
     readonly SceneMark? initialBookmark;
     bool invalidInitialBookmark;
-    readonly bool captionAtOpen;
+    readonly bool captionAtOpen, openedForScenes;
     bool initialized, seeking, finishing, closed, wasEnd, ignoreVolume;
     bool beforeMax;
     double lastSaved = -1;
@@ -54,8 +54,9 @@ public partial class Viewer : FrameWindow
     {
         shell = home;
         Movie = movie;
+        hadFinished = Movie.ViewingState is WatchState.Completed or WatchState.Rewatching;
         captionAtOpen = captions;
-        showScenesOnOpen = scenes;
+        openedForScenes = showScenesOnOpen = scenes;
         initialBookmark = bookmark;
         start = bookmark?.Start ?? from ?? (Pref.Resume && movie.InProgress ? movie.Resume : 0);
         MinWidth = 900;
@@ -168,7 +169,10 @@ public partial class Viewer : FrameWindow
         {
             int i = audioChoices.SelectedIndex;
             if (i >= 0 && i < audioIds.Count && engine?.Loaded == true)
+            {
                 engine.Set("aid", audioIds[i]);
+                if (!loadingAudio && i < tracksForPlayback.Count) wantedAudio = tracksForPlayback[i];
+            }
         };
         statistics.Put(playCount.Space(9, 0, 12), 2);
         ratingHolder = statistics.Put(Row(), 3);
@@ -209,6 +213,8 @@ public partial class Viewer : FrameWindow
             clickTimer.Stop();
             clock.Stop();
             SavePosition(true);
+            if (Pref.RememberPlayer && initialized && !captionAtOpen && !openedForScenes)
+                Db.PutLocal("playback-pose", SnapshotPlayer());
             if (engine != null)
             {
                 engine.Dispose();
@@ -232,10 +238,11 @@ public partial class Viewer : FrameWindow
             engine = new Player(video.Handle, TestQuiet);
             engine.Set("volume", Media.Num(Pref.Volume));
             engine.Set("mute", Pref.Muted ? "yes" : "no");
+            engine.Set("speed", Media.Num(SpeedValues[speeds.SelectedIndex]));
             if (Pref.NormalizeVolume && !engine.Normalize(true)) Tell("음량 평준화를 켤 수 없습니다.");
             Db.Local<SubtitleLook>("subtitle-style")?.Apply(engine);
             picture.Apply(engine);
-            engine.Open(Movie.FilePath, start, PrivacyScreen.Hidden || captionAtOpen || showScenesOnOpen || initialBookmark?.End != null);
+            engine.Open(Movie.FilePath, start, PrivacyScreen.Hidden || captionAtOpen || showScenesOnOpen || initialBookmark?.End != null, clipEnd);
             clock.Start();
             FitPlayer();
         }
@@ -301,7 +308,7 @@ public partial class Viewer : FrameWindow
         {
             view.Reset();
             wasEnd = false;
-            if (SeekTo(0))
+            if (SeekTo(PlayingList?.Current.Start ?? 0))
                 engine.Paused = false;
         }
         else
@@ -336,6 +343,7 @@ public partial class Viewer : FrameWindow
                     ProbeDuration();
                 Movie.Width = (int)engine.Number("width");
                 Movie.Height = (int)engine.Number("height");
+                ApplyPicturePosition();
                 ReadAudioTracks();
                 ReadChapters();
                 ApplyTrack();
@@ -400,21 +408,22 @@ public partial class Viewer : FrameWindow
             if (seeking || waiting)
                 return;
             if (wasEnd && !end)
+            {
+                hadFinished = Movie.ViewingState == WatchState.Completed || hadFinished;
                 view.Reset();
-            if (!historySuppressed && view.Tick(time, Movie.Duration, paused, moving, end))
+            }
+            if (!historySuppressed && !sceneSession && view.Tick(time, Movie.Duration, paused, moving, end))
             {
                 Movie.Plays++;
-                Movie.HiddenFromWatching = false;
-                Movie.WatchedHere = true;
+                Movie.TrackPosition(time, false, hadFinished);
                 Movie.LastPlayed = DateTime.UtcNow;
                 playCount.Text = $"재생 {Movie.Plays:N0}회";
                 Db.Save(Movie);
             }
-            if (!historySuppressed && !wasEnd && end && view.Advanced)
+            if (!historySuppressed && !sceneSession && !wasEnd && end && view.Advanced)
             {
-                Movie.Resume = 0;
-                Movie.HiddenFromWatching = false;
-                Movie.WatchedHere = true;
+                hadFinished = true;
+                Movie.TrackPosition(0, true, true);
                 Db.Save(Movie);
             }
             TrackListEnd(end, paused);
@@ -442,6 +451,8 @@ public partial class Viewer : FrameWindow
         if (engine == null)
             return;
         var labels = new List<string>();
+        loadingAudio = true;
+        tracksForPlayback.Clear();
         audioIds.Clear();
         for (int i = 0; i < (int)engine.Number("track-list/count"); i++)
         {
@@ -459,6 +470,7 @@ public partial class Viewer : FrameWindow
                 string raw => raw
             };
             string label = engine.Get(p + "title");
+            tracksForPlayback.Add(new(lang, label.Length > 150 ? label[..150] : label, labels.Count));
             if (lang != "")
                 label = lang;
             if (label.Length > 15)
@@ -467,12 +479,13 @@ public partial class Viewer : FrameWindow
         }
         audioChoices.ItemsSource = labels;
         if (labels.Count > 0)
-            audioChoices.SelectedIndex = Math.Max(0, audioIds.IndexOf(engine.Get("aid")));
+            audioChoices.SelectedIndex = AudioIndex();
+        loadingAudio = false;
         audioChoices.ShowIf(labels.Count > 1);
     }
     void SavePosition(bool force)
     {
-        if (engine?.Loaded != true || !initialized || seeking || historySuppressed)
+        if (engine?.Loaded != true || !initialized || seeking || historySuppressed || sceneSession)
             return;
         if (!force && ((DateTime.UtcNow - lastWrite).TotalSeconds < 3 || pendingSeek.HasValue || engine.Get("seeking") == "yes"))
             return;
@@ -490,9 +503,17 @@ public partial class Viewer : FrameWindow
         // Opening the caption editor, pausing or moving a seek bar must not undo a deliberate hide.
         if (!view.Advanced && (invalidInitialBookmark || Movie.HiddenFromWatching || captionAtOpen && engine.Paused))
             return;
-        Movie.HiddenFromWatching = false;
-        Movie.Resume = t;
-        Movie.WatchedHere = true;
+        if (engine.AtEnd && t == 0)
+        {
+            if (!view.Advanced) return;
+            Movie.TrackPosition(0, true, true);
+        }
+        else
+        {
+            if (t < 1 && !view.Advanced) return;
+            Movie.TrackPosition(t, false, hadFinished);
+            if (view.Advanced) Movie.LastPlayed = DateTime.UtcNow;
+        }
         lastSaved = t;
         Db.Save(Movie);
     }
@@ -583,6 +604,7 @@ public partial class Viewer : FrameWindow
         HideSeekPreview();
         if (!IsTheater)
         {
+            theaterBounds = CurrentBounds();
             beforeMax = WindowState == WindowState.Maximized;
             wasPanel = right.Visibility == Visibility.Visible;
             savedStyle = WindowStyle;
@@ -598,7 +620,7 @@ public partial class Viewer : FrameWindow
             // Keep the test viewer off the user's monitor while exercising theater layout.
             if (!TestQuiet)
 #endif
-                WindowState = WindowState.Maximized;
+            WindowState = WindowState.Maximized;
         }
         else
         {

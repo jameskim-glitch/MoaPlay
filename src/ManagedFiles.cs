@@ -91,7 +91,7 @@ internal sealed class DataInventory
         var thumbs = new HashSet<string>(Names);
         Movies = db.Items.Count;
         Folders = db.Settings.Folders.Count;
-        Playlists = db.Settings.SmartLists.Count;
+        Playlists = db.Settings.SmartLists.Count + db.Settings.Shelves.Count;
         Profiles = db.Book.Profiles.Count;
         People = db.Book.Links.Count + db.Book.Edits.Count + Profiles;
         foreach (var movie in db.Items)

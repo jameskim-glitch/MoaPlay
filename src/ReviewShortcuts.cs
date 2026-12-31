@@ -4,7 +4,7 @@ namespace MoaPlay;
 
 public partial class Viewer
 {
-    internal async void OpenReport(string path, CaptionReport? record)
+    internal async void OpenReport(string path, CaptionReport? record, bool review = true)
     {
         var movie = Movie;
         try
@@ -17,16 +17,21 @@ public partial class Viewer
             int index = available.FindIndex(t => t.File == path);
             if (index < 0) { Tell("검수할 자막을 찾을 수 없습니다."); return; }
             if (track.SelectedIndex != index) track.SelectedIndex = index;
-            EnsureCaptionData();
-            if (loadedPath != path) return;
-            if (record is { Waiting.Length: > 0 } && record.Waiting[0].Index is var i0 && i0 >= 0 && i0 < cues.Count)
+            else if (loadedPath != path || newTrack || Movie.SubHidden) SelectTrack();
+            else LoadSelected();
+            if (loadedPath != path) { Tell("작업에 연결된 자막을 열 수 없습니다."); return; }
+            if (review && record is { HasReview: true, Waiting.Length: > 0 } && record.Waiting[0].Index is var i0 && i0 >= 0 && i0 < cues.Count)
             { SetEditor(i0); Go(cues[i0].Start + movie.SubDelay); }
+            if (!review) return;
             if (LinkedOriginal != null && sourceLines.Count != 0 || record == null)
                 await CompareCaptions(true, selectedReport: record);
+            else if (LinkedOriginal != null) ShowMessage("연결된 원문을 찾을 수 없습니다. 원문 자막 파일을 확인하세요.", true);
             else Tell("원문 자막을 열었습니다.");
         }
         catch (Exception ex) { if (!closed) ShowMessage(ex.Message, true); }
     }
+
+    internal void ReviewSaved() => Jobs.ReviewUpdated(Movie.Key);
 
     internal async Task ReviewKey(Key key)
     {
@@ -59,7 +64,10 @@ public partial class Viewer
             true, true, false, Pref.ContextRadius);
         var record = new CaptionReport("mark-" + token, DateTime.UtcNow, CaptionRequest.For(Movie, options), Movie.DisplayTitle + " · 직접 표시")
         {
-            Total = cues.Count, Track = loadedPath, State = CaptionState.Review, Fingerprint = fingerprint,
+            Total = cues.Count,
+            Track = loadedPath,
+            State = CaptionState.Review,
+            Fingerprint = fingerprint,
             Waiting = data.Rows.Select(n => new ReviewLine(n, ReviewIssue.None, "재생 중 직접 표시")).ToArray()
         };
         try
@@ -71,6 +79,7 @@ public partial class Viewer
             });
         }
         catch (Exception ex) { Paths.Log("pin-review", ex); Tell("확인 목록에 저장하지 못했습니다. 저장 공간을 확인하세요."); return; }
+        Jobs.ReviewUpdated(Movie.Key);
         Tell(added ? $"{i + 1:N0}번 줄을 검수 대기에 추가했습니다." : "이미 표시한 대사입니다.");
     }
 }

@@ -27,7 +27,7 @@ public partial class Viewer
     long previousFrame = -1;
     string previewFile = "";
 #if AUDIT
-    internal int CachedPreviews => frames.Count;
+    internal bool HasCachedFrame(long key) => frames.ContainsKey(key);
     internal int PreviewDecodes { get; private set; }
     internal long RequestedFrame => frameKey;
     internal long PresentedFrame { get; private set; } = -1;

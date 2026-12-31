@@ -210,7 +210,7 @@ public static partial class UiAudit
         WithDialog(w, "반복 구간 저장", w.SaveLoop, s =>
         {
             var fields = Children<TextBox>(s.Body).ToArray();
-            Check(fields.Length == 3 && fields[2].Text.Length > 0, "save dialog has A/B time fields");
+            Check(fields.Length == 4 && fields[2].Text.Length > 0, "save dialog has A/B time fields");
             fields[0].Text = "기차 창밖 풍경";
             fields[1].Text = "00:02.0";
             fields[2].Text = "00:03.2";

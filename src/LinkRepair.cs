@@ -18,8 +18,12 @@ internal static class LinkRepair
         if (missing.Count == 0) return [];
         Dictionary<string, List<VideoLocation>> byName = new(Same);
         Dictionary<(long, long), List<VideoLocation>> byStamp = [];
-        var options = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true,
-            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint };
+        var options = new EnumerationOptions
+        {
+            IgnoreInaccessible = true,
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint
+        };
         int count = 0;
         foreach (var path in Directory.EnumerateFiles(Path.GetFullPath(folder), "*", options))
         {
@@ -98,8 +102,11 @@ internal static class LinkRepair
             }
             return file;
         }
-        result.Tracks = movie.Tracks.Select(t => t with { File = Relink(t.File),
-            SourceFile = t.SourceFile == null ? null : Relink(t.SourceFile) })
+        result.Tracks = movie.Tracks.Select(t => t with
+        {
+            File = Relink(t.File),
+            SourceFile = t.SourceFile == null ? null : Relink(t.SourceFile)
+        })
             .Concat(index.FindTracks(path)).DistinctBy(t => t.File, Same).ToList();
         result.Subtitle = Relink(movie.Subtitle);
         if (result.Subtitle == "") result.Subtitle = result.Tracks.FirstOrDefault(t => File.Exists(t.File))?.File ?? "";
@@ -126,11 +133,19 @@ public sealed partial class Library
             if (name != item.Id) DeleteLocal("reports", key, item.Id, tx);
             SaveReport(item with
             {
-                Id = name, Track = track, First = New(item.First), BeforeRepair = New(item.BeforeRepair),
-                Request = item.Request with { PathName = after.FilePath, Size = after.Size, Stamp = after.Stamp,
+                Id = name,
+                Track = track,
+                First = New(item.First),
+                BeforeRepair = New(item.BeforeRepair),
+                Request = item.Request with
+                {
+                    PathName = after.FilePath,
+                    Size = after.Size,
+                    Stamp = after.Stamp,
                     Source = item.Request.Source == null ? null : New(item.Request.Source),
                     BeforeRepair = item.Request.BeforeRepair == null ? null : New(item.Request.BeforeRepair),
-                    Primary = item.Request.Primary is { } primary ? primary with { Path = New(primary.Path) } : null }
+                    Primary = item.Request.Primary is { } primary ? primary with { Path = New(primary.Path) } : null
+                }
             }, tx);
         }
         if (map.Count == 0) return;
@@ -161,7 +176,7 @@ public sealed partial class Library
         }
     }
 
-    internal int RelinkMany(IReadOnlyList<LinkMatch> matches)
+    internal int RelinkMany(IReadOnlyList<LinkMatch> matches, IReadOnlyCollection<FolderMove>? approved = null)
     {
         var reserved = Items.Select(m => m.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var index = new FolderIndex();
@@ -179,13 +194,16 @@ public sealed partial class Library
             var remap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             movies.Add((current, LinkRepair.Copy(current, match, index, remap), remap));
         }
+        var repoint = approved is { Count: > 0 } ? RepointFolders(matches, approved) : null;
         using var tx = db.BeginTransaction();
+        if (repoint != null) StageSettings(tx, repoint);
         foreach (var (current, updated, map) in movies)
         {
             Save(updated, tx);
             MoveReviewReferences(current, updated, map, tx);
         }
         tx.Commit();
+        repoint?.Invoke(Settings);
         foreach (var (old, updated, _) in movies)
         {
             old.InvalidateCover();

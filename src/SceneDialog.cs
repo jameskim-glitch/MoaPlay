@@ -35,7 +35,7 @@ public partial class Viewer
             }
             if (value != null)
                 rows.Add(value);
-            Db.StoreScenes(Movie, rows);
+            Db.StoreScenes(Movie, rows, previous, value);
         }
         catch (Exception ex) { Paths.Log("bookmark", ex); issue = "북마크를 저장하지 못했습니다. 데이터 폴더를 확인하세요."; return false; }
         RefreshScenes();
@@ -97,6 +97,12 @@ public partial class Viewer
         startBox.MaxLength = endBox.MaxLength = 20;
         time.Put(Field("시작 시각", startBox).Space(0, 0, 5));
         time.Put(Field("종료 시각  ·  선택", endBox).Space(5), 1);
+        var note = Input(previous?.Note ?? "");
+        note.MaxLength = 500;
+        var stars = Combo(["미평가", "★ 1", "★ 2", "★ 3", "★ 4", "★ 5"], previous?.Stars ?? 0);
+        var detail = form.Body.Put(GridOf("* 106").Space(0, 12));
+        detail.Put(Field("장면 메모", note).Space(0, 0, 8));
+        detail.Put(Field("장면 별점", stars), 1);
         form.Body.Put(Txt("한 장면만 저장할 때는 종료 시각을 비워 두세요. 종료 시각을 입력하면 해당 구간을 반복할 수 있습니다.", 13, Soft, false, true).Space(0, 12));
         form.Body.Put(Txt("영상 길이   " + SceneMark.SceneTime(Movie.Duration) + "    ·    예시   12:30, 1:02:03, 90.5", 12.5, Dim, false, true).Space(0, 8));
         form.Option("취소");
@@ -125,7 +131,7 @@ public partial class Viewer
                 }
                 until = t;
             }
-            if (!TryMark(new(a, until, SceneMark.Label(name.Text)), previous, out string message))
+            if (!TryMark(new(a, until, SceneMark.Label(name.Text)) { Note = SceneMark.Label(note.Text), Stars = stars.SelectedIndex }, previous, out string message))
             {
                 form.Warn(message);
                 return;
@@ -219,7 +225,7 @@ public partial class Viewer
                 rows.Children.Clear();
                 var query = Times.Normal(search.Text.Trim());
                 var list = Movie.Scenes.Select(x => (item: x, own: true)).Concat(chapters.Select(x => (item: x, own: false)))
-                    .Where(x => query == "" || Times.Normal(x.item.Name).Contains(query) || x.item.Range.Contains(query))
+                    .Where(x => query == "" || Times.Normal(x.item.Name + "\n" + x.item.Note).Contains(query) || x.item.Range.Contains(query))
                     .OrderBy(x => x.item.Start).ToList();
                 int pages = Math.Max(1, (list.Count + perPage - 1) / perPage);
                 page = Math.Clamp(page, 0, pages - 1);
@@ -273,7 +279,7 @@ public partial class Viewer
                     var main = GridOf("a * a");
                     main.Put(Ui.Icon(own ? (interval ? "loop" : "bookmark") : "panel", 16, ink, own && !interval).Space(0, 0, 8));
                     var labels = main.Put(Col(), 1);
-                    labels.Put(Txt(item.Name, 14, White, true).Hint(item.Name));
+                    labels.Put(Txt(item.Name + (item.Stars > 0 ? $"   ★ {item.Stars}" : ""), 14, White, true).Hint(item.Name + "\n" + item.Note));
                     labels.Put(Txt((own ? (interval ? "구간" : "북마크") : "챕터") + "   ·   " + item.Range, 12.5, ink).Space(0, 2));
                     main.Put(Txt(interval ? "반복 재생" : playSelection ? "재생" : "이동", 12.5, Green, true).Space(10, 0, 7), 2);
                     var open = row.Put(Btn(main, () => SelectScene(playSelection), "ghost", null, 55)

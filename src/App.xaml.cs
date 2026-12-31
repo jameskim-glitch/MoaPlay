@@ -13,7 +13,8 @@ public partial class App : Application
     internal static System.Diagnostics.ProcessStartInfo RestartCommand() =>
         new(Environment.ProcessPath ?? throw new IOException())
         {
-            UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory
+            UseShellExecute = false,
+            WorkingDirectory = AppContext.BaseDirectory
         };
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -71,6 +72,16 @@ public partial class App : Application
             if (e.Args.Contains("--automation-check"))
             {
                 UiAudit.AutomationRun(this);
+                return;
+            }
+            if (e.Args.Contains("--organize-check"))
+            {
+                UiAudit.OrganizeRun(this);
+                return;
+            }
+            if (e.Args.Contains("--playorder-check"))
+            {
+                UiAudit.PlaybackOrderRun(this);
                 return;
             }
             if (e.Args.Contains("--collection-check"))
@@ -156,6 +167,11 @@ public partial class App : Application
             if (e.Args.Contains("--ui-test"))
             {
                 UiAudit.Run(this);
+                return;
+            }
+            if (e.Args.Any(a=>a.StartsWith("--") && a.EndsWith("-check")))
+            {
+                Shutdown(2); // A misspelled test option must never launch the normal application.
                 return;
             }
 #endif

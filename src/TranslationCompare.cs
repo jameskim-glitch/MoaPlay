@@ -130,8 +130,15 @@ internal sealed partial class TranslationCompare : FrameWindow
         scroll = body.Put(Scroll(rows), 0, 2);
         scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         scroll.ScrollChanged += (_, _) => header.Margin = new(0, 0, Math.Max(0, scroll.ActualWidth - scroll.ViewportWidth), 0);
-        bar = body.Put(new ProgressBar { Minimum = 0, Maximum = 1, Height = 3, BorderThickness = new(0),
-            Foreground = Paint(Green), Background = Paint(Line) }.Space(0, 10, 0, 10), 0, 3);
+        bar = body.Put(new ProgressBar
+        {
+            Minimum = 0,
+            Maximum = 1,
+            Height = 3,
+            BorderThickness = new(0),
+            Foreground = Paint(Green),
+            Background = Paint(Line)
+        }.Space(0, 10, 0, 10), 0, 3);
         var actions = body.Put(GridOf("* a a a a a"), 0, 4);
         actions.Put(status.Space(0, 0, 8));
         status.MaxHeight = 55;
@@ -215,13 +222,22 @@ internal sealed partial class TranslationCompare : FrameWindow
 
     void SaveReview()
     {
-        if (Busy || saved || Draft == null || Draft.Count == 0 && Draft.Reviewed == 0 || Owner is not Viewer viewer) return;
+        if (Busy || saved || Draft == null || Owner is not Viewer viewer || !HasDecisions && !CanKeepAll) return;
+        bool keepAll = !HasDecisions;
+        if (keepAll && (unmapped.Count != 0 || pendingRows.Count != 1 || !VisibleRows.Contains(pendingRows.Single())))
+        {
+            string target = unmapped.Count > 0 ? "줄 번호가 없는 작업을 포함해 이 검수의 미확인 대사를 모두" :
+                $"다른 페이지에 있는 줄을 포함해 이 검수의 미확인 {pendingRows.Count:N0}줄을 모두";
+            if (!Sheet.Confirm(this, "기존 번역으로 검수 완료", target +
+                " 기존 번역으로 승인할까요? 자막 파일은 그대로 유지합니다.", "검수 완료")) return;
+        }
         try
         {
-            Draft.Save(db, viewer.Movie, RecordDecisions);
+            Draft.Save(db, viewer.Movie, (path, stamp) => RecordDecisions(path, stamp, keepAll));
         }
         catch (Exception ex) { SetStatus(ex.Message, true); return; }
         saved = true;
+        viewer.ReviewSaved();
         disposedDraft = true;
         Stage.IsEnabled = false;
         // Finish after any nested 'discard changes' prompt has unwound.

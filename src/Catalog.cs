@@ -18,8 +18,16 @@ public partial class Shell
         if (reset)
             page = 0;
         VisibleBookmarks = [];
+        if (activeSmart is { } old && old.Criteria == SmartCriteria() && Pref.SmartLists.Find(x => x.Id == old.Id) is { } current && current != old)
+        {
+            activeSmart = current;
+            tagChoice = current.Criteria.ExactTag;
+            tagSources = current.Criteria.TagSources;
+            savedTerms = current.Criteria.BoundTerms;
+        }
         if (activeSmart != null && (browse != "" || !Pref.SmartLists.Contains(activeSmart) ||
             activeSmart.Criteria != SmartCriteria())) activeSmart = null;
+        shelfTool.ShowIf(browse == "" && Db.Items.Count > 0);
         bulk.ShowIf(browse == "" && Db.Items.Count > 0);
         UpdateCaptionSelection();
         historyManage.ShowIf(browse == "" && Scope == Section.Watching && Db.Items.Count > 0);
@@ -57,8 +65,31 @@ public partial class Shell
         if (activeSmart is { } smart)
         {
             Chip(smart.Name, () => Navigate(Section.All));
-            chipList.Put(ActionBtn("play", "연속 재생", () => StartList(smart), "active", 30)
+            bool scenes = smart.Criteria.Scope == Section.Bookmarks;
+            chipList.Put(ActionBtn("play", scenes ? "장면만 재생" : "연속 재생", () => StartList(smart), "active", 30)
                 .Space(0, 0, 7, 4)).Padding = new(8, 2, 8, 2);
+            if (scenes)
+                chipList.Put(Btn("영상 단위로 재생", () => StartList(smart, true), "ghost", null, 30)
+                    .Hint("같은 영상의 장면은 한 편으로 묶어 재생합니다.").Space(0, 0, 7, 4)).Padding = new(8, 2, 8, 2);
+        }
+        if (advanced != AdvancedRules.Empty && browse == "")
+        {
+            var btn = ActionBtn("filter", "고급 검색", AdvancedSearch, "active", 30);
+            chipList.Put(btn.Hint("고급 검색 조건 편집").Space(0, 0, 6, 4));
+            Chip(advanced.Describe(), () => { advanced = AdvancedRules.Empty; Refresh(); });
+        }
+        if (shelfId != "")
+        {
+            var set = Pref.Shelves.Find(s => s.Id == shelfId);
+            Chip(set?.Name ?? "삭제된 컬렉션", () => Navigate(Section.All));
+            if (set != null && activeSmart == null)
+                chipList.Put(ActionBtn("play", set.Scenes ? "장면만 재생" : "연속 재생",
+                    () => StartOrder(set.Name, ScreenRows(set.Scenes), 0, set.Repeat, set.Shuffle), "active", 30).Space(0, 0, 7, 4));
+        }
+        if (Scope == Section.Bookmarks && activeSmart == null && shelfId == "")
+        {
+            chipList.Put(ActionBtn("play", "장면만 재생", () => StartOrder("북마크", ScreenRows(true)), "active", 30).Space(0, 0, 7, 4));
+            chipList.Put(ActionBtn("playlist", "장면 목록", () => OpenShelves(true), "ghost", 30).Space(0, 0, 7, 4));
         }
         if (personKey != "")
         {
@@ -74,9 +105,25 @@ public partial class Shell
         if (actorChoice != "")
             Chip("배우  " + actorChoice, () => { actorChoice = ""; Refresh(); });
         if (tagChoice != "")
-            Chip("#" + tagChoice, () => { tagChoice = ""; Refresh(); });
+        {
+            Chip("#" + tagChoice + "  ·  " + TagInfo.Origin(tagSources), () => { tagChoice = ""; tagSources = null; Refresh(); });
+            if (tagSources is not { Length: 1 })
+                chipList.Put(Btn("태그 다시 연결", () =>
+                {
+                    if (activeSmart is { } saved)
+                    {
+                        if (EditSmartList(this, saved, saved.Criteria)) ApplySmartList(Pref.SmartLists.Single(p => p.Id == saved.Id));
+                    }
+                    else if (TagPanel(this, true) is { } tag)
+                    {
+                        tagChoice = tag.Label;
+                        tagSources = tag.Keys;
+                        Refresh();
+                    }
+                }, "ghost", null, 29).Space(0, 0, 6, 4)).Padding = new(9, 2, 9, 2);
+        }
         if (folderChoice != "")
-            Chip("폴더  " + Path.GetFileName(folderChoice), () => { folderChoice = ""; Refresh(); });
+            Chip("폴더  " + Path.GetFileName(folderChoice), () => { folderChoice = ""; advanced = advanced with { DirectOnly = false }; Refresh(); });
         if (ActorBox.Text.Trim() != "")
             Chip("배우  " + ActorBox.Text, ActorBox.Clear);
         if (TagBox.Text.Trim() != "")
@@ -140,7 +187,7 @@ public partial class Shell
             MessagePanel("재생수를 확인하세요", "0 이상의 숫자를 입력하세요. 최댓값은 최솟값과 같거나 커야 합니다.", true);
             return;
         }
-        var filter = new Filter(QueryBox.Text, ActorBox.Text, TagBox.Text, min, max, RatingBox.SelectedIndex, Scope, (Order)Sort.SelectedIndex, folderChoice, actorChoice, tagChoice, (WorkState)WorkBox.SelectedIndex, personKey);
+        var filter = SmartCriteria();
         if (Scope == Section.Bookmarks)
             VisibleBookmarks = filter.ApplyBookmarks(Db.Items, out VisibleItems);
         else
@@ -260,50 +307,6 @@ public partial class Shell
         content.Put(box);
         notice.Text = "";
     }
-    void ShowIndex()
-    {
-        TearDownPage();
-        paginator.ShowIf(false);
-        chips.ShowIf(false);
-        Scroller.ScrollToTop();
-        var names = Db.Items.SelectMany(m => (browse switch
-        {
-            "태그" => m.TagNames,
-            _ => new[] { Path.GetDirectoryName(m.FilePath) ?? "" }
-        }).Select(name => (name, m))).Where(x => x.name != "").GroupBy(x => x.name, browse == "태그" ? GenreTerms.TagEquality : StringComparer.OrdinalIgnoreCase);
-        var needle = Times.Normal(QueryBox.Text);
-        var groups = names.Where(g => needle == "" || Times.Normal(g.Key).Contains(needle) || browse == "태그" && g.Any(x => x.m.TagAliases(g.Key).Any(s => Times.Normal(s).Contains(needle))))
-            .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase).ToList();
-        subtitle.Text = groups.Count.ToString("N0") + "개";
-        notice.Text = "항목을 선택하면 해당 영상만 표시됩니다.";
-        if (groups.Count == 0)
-        {
-            MessagePanel(QueryBox.Text == "" ? "등록된 " + (browse == "태그" ? "태그가" : "폴더가") + " 없습니다" : "검색 결과가 없습니다",
-                "영상의 정보 편집에서 배우와 태그를 등록할 수 있습니다.", QueryBox.Text != "");
-            return;
-        }
-        foreach (var g in groups)
-        {
-            string type = browse;
-            string name = type == "폴더" ? Path.GetFileName(g.Key) : g.Key;
-            if (name == "")
-                name = g.Key;
-            var section = GridOf("43 * 18");
-            var symbol = type == "태그" ? "tag" : "folder";
-            section.Put(Box(Ui.Icon(symbol, 20, Green), Deep, 10, null, 9).At(HorizontalAlignment.Left));
-            var info = section.Put(Col().At(HorizontalAlignment.Stretch), 1);
-            info.Put(Txt(name, 15, White, true));
-            info.Put(Txt($"영상 {g.Count():N0}개   ·   재생 {g.Sum(a => a.m.Plays):N0}회", 12.5, Dim).Space(0, 5));
-            section.Put(Ui.Icon("right", 16, Dim), 2);
-            var button = Btn(section, () => ChooseIndex(type, g.Key), "", null, 78);
-            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            button.Background = Paint(Card);
-            var tip = type == "태그" ? string.Join("\n", g.SelectMany(x => x.m.TagAliases(name)).Prepend(name).Distinct().Take(10)) : g.Key;
-            Tiles.Put(button.Space(0, 0, 12, 12).Hint(tip));
-        }
-        FitTiles();
-        Dispatcher.BeginInvoke(LoadVisible, DispatcherPriority.Loaded);
-    }
     void FitTiles()
     {
         if (!ready || closing)
@@ -315,7 +318,7 @@ public partial class Shell
             return;
         if (browse != "")
         {
-            int columns = Math.Max(1, (int)Math.Floor(width / 270));
+            int columns = browse == "폴더" ? 1 : Math.Max(1, (int)Math.Floor(width / 270));
             foreach (FrameworkElement t in Tiles.Children)
                 t.Width = Math.Floor(width / columns) - 12;
             return;

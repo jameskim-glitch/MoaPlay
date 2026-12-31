@@ -69,10 +69,12 @@ public partial class Shell
                 if (captions && !existing.HasPrompt) existing.RevealCaptions();
                 return;
             }
+            var pose = playlist != null ? PlayerWindow?.SnapshotPlayer() : null;
             if (!ClosePlayback()) return;
             if (closing || !ReferenceEquals(Db.FindMovie(movie.Key), movie)) return;
             var player = new Viewer(this, movie, captions, start, scenes, bookmark);
             player.ConfigureList(playlist);
+            player.PrepareEnvironment(pose, captions || scenes);
             PlayerWindow = player;
             playerLink.ShowIf(true);
             playerLink.Hint("재생 창으로 전환   ·   " + movie.DisplayTitle);

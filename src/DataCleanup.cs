@@ -84,7 +84,9 @@ internal static class DataCleanup
             foreach (var file in files.OrderBy(f => f.Kind switch
             {
                 DataKind.Library when Same(f.PathName, Paths.Db) => 4,
-                DataKind.Library => 3, DataKind.Backup => 2, _ => 1
+                DataKind.Library => 3,
+                DataKind.Backup => 2,
+                _ => 1
             }))
             {
                 if (file.Kind == DataKind.Library && !reserved.ContainsKey(file.PathName))
@@ -116,7 +118,7 @@ internal static class DataCleanup
                 return new(true, clear, erased.Count, details);
             }
 
-            if (mode == Cleanup.Library && (db.Items.Count != 0 || db.Settings.Folders.Count != 0 || db.Settings.SmartLists.Count != 0) ||
+            if (mode == Cleanup.Library && (db.Items.Count != 0 || db.Settings.Folders.Count != 0 || db.Settings.SmartLists.Count != 0 || db.Settings.Shelves.Count != 0 || db.Settings.PinnedFolders.Count != 0) ||
                 mode == Cleanup.Catalog && (db.Book.Profiles.Count != 0 || db.Items.Any(m => m.Online != null)))
                 throw new IOException("정리 후 데이터 확인을 마치지 못했습니다.");
             var bytes = DataInventory.Size(erased.Sum(x => x.Bytes));
