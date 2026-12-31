@@ -92,7 +92,7 @@ public partial class Viewer : FrameWindow
         heart = top.Put(IconBtn("heart", "즐겨찾기", () => { shell.ToggleFavorite(Movie); UpdateInfo(); }), 5);
         top.Put(ActionBtn("info", "작품 정보", OpenWork, "ghost", 34).Space(0, 0, 2), 6);
         top.Put(IconBtn("edit", "영상 정보 편집", EditInfo).Space(3), 7);
-        top.Put(IconBtn("help", "재생 단축키   F1", PlaybackHelp).Space(3, 0, 13), 8);
+        PictureControls(top);
         level.Click += (_, _) => ToggleLevel();
         level.Padding = new(9, 2, 9, 2);
         top.Put(level.Space(0, 0, 6), 3);
@@ -127,7 +127,6 @@ public partial class Viewer : FrameWindow
             e.Handled = true;
         };
         clickTimer.Tick += (_, _) => { clickTimer.Stop(); TogglePlay(); };
-        screen.MouseWheel += (_, e) => { ChangeVolume(e.Delta > 0 ? 5 : -5); e.Handled = true; };
         var tray = GridOf("*", "a a a a a").Space(16, 4, 16, 8);
         tray.Put(playlistBar.Space(0, 4), 0, 4);
         playlistBar.ShowIf(false);
@@ -224,7 +223,7 @@ public partial class Viewer : FrameWindow
     }
     void StartPlayback()
     {
-        if (closed)
+        if (closed || engine != null)
             return;
         try
         {
@@ -234,7 +233,9 @@ public partial class Viewer : FrameWindow
             engine.Set("volume", Media.Num(Pref.Volume));
             engine.Set("mute", Pref.Muted ? "yes" : "no");
             if (Pref.NormalizeVolume && !engine.Normalize(true)) Tell("음량 평준화를 켤 수 없습니다.");
-            engine.Open(Movie.FilePath, start, captionAtOpen || showScenesOnOpen || initialBookmark?.End != null);
+            Db.Local<SubtitleLook>("subtitle-style")?.Apply(engine);
+            picture.Apply(engine);
+            engine.Open(Movie.FilePath, start, PrivacyScreen.Hidden || captionAtOpen || showScenesOnOpen || initialBookmark?.End != null);
             clock.Start();
             FitPlayer();
         }
@@ -321,6 +322,11 @@ public partial class Viewer : FrameWindow
             }
             if (!engine.Loaded)
                 return;
+            if (PrivacyScreen.Hidden)
+            {
+                if (!engine.Paused) engine.Paused = true;
+                return;
+            }
             if (!initialized)
             {
                 initialized = true;
@@ -369,6 +375,15 @@ public partial class Viewer : FrameWindow
             double time = engine.Time;
             bool paused = engine.Paused;
             bool end = engine.AtEnd;
+            if (Mini)
+            {
+                miniTime.Text = Times.Clock(time) + "   /   " + Times.Clock(Movie.Duration);
+                if (miniPlay.Tag is not bool prior || prior != paused)
+                {
+                    miniPlay.Tag = paused;
+                    miniPlay.Content = Ui.Icon(paused ? "play" : "pause", 18, White);
+                }
+            }
             if (!paused)
                 fineTime = false;
             if (end && !wasEnd)
@@ -563,6 +578,7 @@ public partial class Viewer : FrameWindow
     ResizeMode savedResize;
     internal void ToggleFullscreen()
     {
+        if (Mini) ToggleMini();
         CancelDrag();
         HideSeekPreview();
         if (!IsTheater)
@@ -604,6 +620,7 @@ public partial class Viewer : FrameWindow
     }
     void TogglePanel()
     {
+        if (Mini) { ToggleMini(); if (right.IsVisible) return; }
         CancelDrag();
         HideSeekPreview();
         if (IsTheater)
@@ -645,7 +662,8 @@ public partial class Viewer : FrameWindow
         }
         if (e.Key == Key.Escape)
         {
-            if (IsTheater)
+            if (Mini) ToggleMini();
+            else if (IsTheater)
                 ToggleFullscreen();
             else if (Keyboard.FocusedElement is TextBox)
                 Keyboard.ClearFocus();
@@ -664,6 +682,21 @@ public partial class Viewer : FrameWindow
         }
         if (IsKeyboardFocusWithin && (Keyboard.FocusedElement is TextBox || Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true }))
             return;
+        if (e.Key is Key.F7 or Key.F8 && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) { if (e.Key == Key.F7) ViewSettings(); else ToggleMini(); }
+            return;
+        }
+        if (e.Key is Key.D0 or Key.NumPad0 && Keyboard.Modifiers == ModifierKeys.Control)
+        { Zoom(0); e.Handled = true; return; }
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Q or Key.W or Key.E or Key.R)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) _ = ReviewKey(key);
+            return;
+        }
         if (e.Key == Key.N && Keyboard.Modifiers == ModifierKeys.Control)
         {
             e.Handled = true;

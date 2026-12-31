@@ -4,7 +4,7 @@ using static MoaPlay.Ui;
 
 namespace MoaPlay;
 
-internal sealed class CaptionOptions
+internal sealed partial class CaptionOptions
 {
     internal readonly Sheet Window;
     internal readonly ComboBox Language, Scope, Audio, Recognition, Translation, Context;
@@ -43,6 +43,7 @@ internal sealed class CaptionOptions
             };
             audio = ["원본 언어와 일치하는 트랙 우선  ·  없으면 첫 번째", "첫 번째 음성 트랙", "두 번째 음성 트랙", "세 번째 음성 트랙"];
         }
+        body.Put(Field("작업 프리셋", Preset).Space(0, 0, 0, 12));
         Scope = Combo(isBatch ? ["영상 전체 음성 인식", "기존 자막만 한국어로 번역"] :
             hasCues ? ["영상 전체 음성 인식", "현재 위치부터 1분만 시험", "현재 자막을 한국어로 번역"] :
             ["영상 전체 음성 인식", "현재 위치부터 1분만 시험"]);
@@ -77,6 +78,8 @@ internal sealed class CaptionOptions
         var technical = body.Put(GridOf("* a").Space(0, 18));
         Detect = technical.Put(Check("말소리 구간만 인식", prefs.Vad));
         Cpu = technical.Put(Check("CPU만 사용", prefs.Cpu), 1);
+        Action? updatePasses = null;
+        var passArea = body.Put(Col());
         var batchHint = Txt("", 13, Soft, false, true);
         if (isBatch)
         {
@@ -88,9 +91,10 @@ internal sealed class CaptionOptions
         var bottom = body.Put(GridOf("* a"));
         var status = bottom.Put(Txt("", 13, Soft, false, true).Space(0, 0, 12));
         status.LineHeight = 20;
+        updatePasses = BuildPasses(passArea, Refresh);
         bottom.Put(ActionBtn("download", "자막 모델 관리", () =>
         {
-            CaptionModelDialog.Show(Window, Translate && CaptionModels.Linked(TranslationChoice));
+            CaptionModelDialog.Show(Window, NeedsLink(Missing()) || Missing() == "" && Translate && CaptionModels.Linked(TranslationChoice));
             Refresh();
         }, "active", 35), 1);
 
@@ -100,11 +104,18 @@ internal sealed class CaptionOptions
                 return "Whisper large-v3";
             if (Translate && !CaptionModels.Ready(TranslationChoice, db))
                 return CaptionModels.Name(TranslationChoice);
+            var passes = Plan();
+            if (passes is { Repair: true, FullModel: true } && !CaptionModels.Large.Installed) return "Whisper large-v3";
+            if (passes != null)
+                foreach (var mode in passes.Others)
+                    if (!CaptionModels.Ready(mode, db)) return CaptionModels.Name(mode);
             return "";
         }
+        bool NeedsLink(string name) => CaptionModels.CompareModes.Any(m => CaptionModels.Linked(m) && name == CaptionModels.Name(m));
         void Refresh()
         {
             Window.Warn("");
+            updatePasses?.Invoke();
             bool supported = Source is "ja" or "en" or "zh";
             Korean.IsEnabled = supported && !TranslateOnly;
             Korean.ShowIf(!TranslateOnly);
@@ -119,7 +130,7 @@ internal sealed class CaptionOptions
                 _ => "작은 목소리를 보정하고 말이 끊기는 지점에서 자막을 나눕니다."
             };
             chooseTranslation.ShowIf(Translate);
-            range.ShowIf(Translate && CaptionModels.Surround(TranslationChoice));
+            range.ShowIf(Translate && (CaptionModels.Surround(TranslationChoice) || Plan()?.Others.Any(CaptionModels.Surround) == true));
             if (isBatch)
             {
                 Skip.Content = Translate ? "완성된 한국어 번역이 있는 영상 건너뛰기" : "선택한 언어의 원문을 이미 만든 영상 건너뛰기";
@@ -140,7 +151,7 @@ internal sealed class CaptionOptions
                 };
             string missing = Missing();
             status.Foreground = Paint(missing == "" ? Soft : Amber);
-            status.Text = missing != "" ? CaptionModels.Linked(TranslationChoice) && missing == CaptionModels.Name(TranslationChoice)
+            status.Text = missing != "" ? NeedsLink(missing)
                 ? $"자막 모델 관리에서 {missing} 파일을 연결하세요."
                 : $"자막 모델 관리에서 {missing} 모델을 받아 주세요." :
                 isBatch ? "한 편씩 이 PC에서 처리합니다.\n진행 중에도 영상을 볼 수 있습니다." :
@@ -163,9 +174,14 @@ internal sealed class CaptionOptions
                 Window.Warn("ANIS GeTrans는 일본어 원문을 선택해 주세요. 다른 언어에는 Tri 또는 Hy-MT3를 사용하세요.");
                 return;
             }
+            if (Plan() is { } passes && !passes.Valid(TranslationChoice, Source, Translate, TranslateOnly))
+            {
+                Window.Warn("각 단계에는 서로 다른 모델을 골라 주세요. 검수 항목을 하나 이상 선택하고 ANIS에는 일본어를 지정하세요.");
+                return;
+            }
             if (Missing() is { Length: > 0 } name)
             {
-                Window.Warn(CaptionModels.Linked(TranslationChoice) && name == CaptionModels.Name(TranslationChoice)
+                Window.Warn(NeedsLink(name)
                     ? $"자막 모델 관리에서 {name} 파일을 연결해 주세요." : $"{name} 모델을 받거나 다른 방식을 선택해 주세요.");
                 return;
             }
@@ -184,10 +200,10 @@ internal sealed class CaptionOptions
     }
 
     internal BatchOptions Batch() => new(Source, Cpu.IsChecked == true, Detect.IsChecked == true, Audio.SelectedIndex - 1,
-        RecognitionChoice, TranslationChoice, Translate, TranslateOnly, Skip.IsChecked == true, Context.SelectedIndex);
+        RecognitionChoice, TranslationChoice, Translate, TranslateOnly, Skip.IsChecked == true, Context.SelectedIndex, Plan());
 
     internal SpeechJob Job(string file, double position, IEnumerable<Cue> cues) =>
         new(file, Source, Cpu.IsChecked == true, Scope.SelectedIndex == 1 ? position : 0, Scope.SelectedIndex == 1 ? 60 : 0,
             Detect.IsChecked == true, TranslateOnly ? cues.ToArray() : null, Math.Max(0, Audio.SelectedIndex),
-            RecognitionChoice, TranslationChoice, Context.SelectedIndex);
+            RecognitionChoice, TranslationChoice, Context.SelectedIndex) { Plan = Plan() };
 }

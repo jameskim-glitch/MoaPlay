@@ -26,8 +26,8 @@ public static partial class UiAudit
             var shell = new Shell(db);
             Hide(shell);
             shell.Show();
-            await CompareScreen(app, shell);
-            shell.Close();
+            try { await CompareScreen(app, shell); }
+            finally { shell.Close(); }
             Log("PASS");
             code = 0;
         }
@@ -250,9 +250,14 @@ public static partial class UiAudit
         var options = JapaneseBatch with { TranslateOnly = true, SkipExisting = false, Cpu = false, Translation = TranslationMode.Hy7 };
         shell.Jobs.Enqueue([item], options);
         await shell.Jobs.Completion;
-        Check(shell.Jobs.Items.Single().State == CaptionState.Saved && item.Tracks.Count == 3 && item.Tracks[^1].SourceFile == path
-            && item.Tracks[^1].Label.Contains("7B") && before.SequenceEqual(File.ReadAllBytes(path)),
+        Check(item.Tracks.Count == 3 && item.Tracks[^1].SourceFile == path
+            && item.Tracks[^1].Label.Contains("7B") && before.SequenceEqual(File.ReadAllBytes(path))
+            && CaptionTasks.SameTimes(original, Subs.Read(item.Tracks[^1].File)),
             "live Hy7 batch reuses original from Korean track without touching it");
+        var report = db.Reports(item.Key).Single(r => r.Track == item.Tracks[^1].File);
+        Check(shell.Jobs.Items.Single().State == CaptionState.Review && report.State == CaptionState.Review
+            && report.HasReview && report.Waiting.Any(w => w.Index == 3 && w.Issue.HasFlag(ReviewIssue.Ambiguous)),
+            "live ambiguous answer saved with its review queue and matching history");
         var link = db.LinkedModel(TranslationMode.Hy7);
         db.SetLinkedModel(TranslationMode.Hy7, null);
         shell.Jobs.Enqueue([item], options);

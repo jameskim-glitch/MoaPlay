@@ -5,22 +5,25 @@ using Microsoft.Data.Sqlite;
 namespace MoaPlay;
 
 internal sealed record BatchOptions(string Language, bool Cpu, bool Detect, int Audio, RecognitionMode Recognition,
-    TranslationMode Translation, bool Korean, bool TranslateOnly, bool SkipExisting, int ContextRadius = 2)
+    TranslationMode Translation, bool Korean, bool TranslateOnly, bool SkipExisting, int ContextRadius = 2, PassPlan? Plan = null)
 {
     internal bool Valid => Speech.Languages.Contains(Language) && Enum.IsDefined(Recognition)
         && CaptionModels.Modes.Contains(Translation) && ContextRadius is >= 0 and <= 2
+        && (Plan == null || Plan.Valid(Translation, Language, Korean, TranslateOnly))
         && Audio is >= -1 and <= 255 && (!TranslateOnly || Korean) && (!Korean || CaptionModels.Supports(Translation, Language));
     internal SpeechJob Job(string path) => new(path, Language, Cpu, Detect: Detect, Audio: Audio,
-        Recognition: Recognition, Translation: Translation, ContextRadius: ContextRadius);
+        Recognition: Recognition, Translation: Translation, ContextRadius: ContextRadius) { Plan = Plan };
     internal string LanguageName => Speech.LanguageLabels[Array.IndexOf(Speech.Languages, Language)];
     internal string Description => LanguageName + (TranslateOnly ? " 자막 → 한국어" : Korean ? " 음성 → 원문 + 한국어" : " 음성 → 원문") +
-        (Korean ? " · " + CaptionModels.Name(Translation) : "");
+        (Korean ? " · " + CaptionModels.Name(Translation) : "") + (Plan?.Second != null ? " + 부분 재번역" : "");
 }
 
 // Keep unfinished work in this library, never in a portable backup. A resumed
 // job resolves both film and source against the current library before reading.
+internal sealed record PrimaryCopy(string Path, string Signature, string Pair);
 internal sealed record CaptionRequest(string Key, string PathName, long Size, long Stamp, BatchOptions Options,
-    string? Source = null, bool ResumeTranslation = false, double Offset = 0, double Length = 0)
+    string? Source = null, bool ResumeTranslation = false, double Offset = 0, double Length = 0,
+    string? BeforeRepair = null, RepairLine[]? Repairs = null, ReviewLine[]? SpeechWarnings = null, PrimaryCopy? Primary = null)
 {
     internal static CaptionRequest For(Movie m, BatchOptions options)
     {
@@ -103,16 +106,19 @@ internal sealed class CaptionTicket(CaptionRequest request, string title) : INot
 {
     public event PropertyChangedEventHandler? PropertyChanged;
     internal CaptionRequest Request { get; set; } = request;
+    internal CaptionReport Outcome { get; set; } = new(Guid.NewGuid().ToString("N"), DateTime.UtcNow, request, title);
+    internal bool Published { get; set; }
     internal double Duration { get; set; }
     internal bool Partial { get; set; }
     internal string Key => Request.Key;
     internal CaptionState State { get; private set; } = CaptionState.Waiting;
     public string Title { get; } = title;
     public string PathName => Request.PathName;
-    public string Detail { get; private set; } = request.ResumeTranslation ? "저장한 원문부터 번역 계속" : request.Options.Description;
+    public string Detail { get; private set; } = request.Primary != null ? "최초 번역 저장됨 · 부분 번역 계속" :
+        request.ResumeTranslation ? "저장한 원문부터 번역 계속" : request.Options.Description;
     public string Status => State switch
     {
-        CaptionState.Running => "진행 중", CaptionState.Saved => "완료", CaptionState.Review => "원문 확인",
+        CaptionState.Running => "진행 중", CaptionState.Saved => "완료", CaptionState.Review => "검수 대기",
         CaptionState.Failed => "실패", CaptionState.Skipped => "건너뜀", CaptionState.Stopped => "중지", _ => "대기"
     };
     public string Color => State switch
@@ -176,10 +182,12 @@ public sealed partial class Library
     // Link the new track and advance the checkpoint in the same SQLite commit.
     // A failed save cannot change the in-memory selection or its playback offset.
     internal void CommitCaption(Movie movie, string label, string file, string? original, bool apply, CaptionTicket? ticket, CaptionRequest? next,
-        bool preserveDelay = false, SubtitleTrack? modelTrack = null)
+        bool preserveDelay = false, SubtitleTrack? modelTrack = null, CaptionReport? report = null, SubtitleTrack? priorOriginal = null,
+        Action<SqliteTransaction>? finishReview = null)
     {
         var copy = movie.Copy();
         copy.Tracks = [.. movie.Tracks];
+        if (priorOriginal != null) copy.Attach(priorOriginal.Label, priorOriginal.File);
         if (modelTrack != null) copy.Attach(modelTrack.Label, modelTrack.File, modelTrack.SourceFile);
         copy.Attach(label, file, original);
         if (modelTrack != null)
@@ -197,6 +205,8 @@ public sealed partial class Library
         }
         using var tx = db.BeginTransaction();
         Save(copy, tx);
+        if (report != null) SaveReport(report, tx);
+        finishReview?.Invoke(tx);
         if (ticket != null)
         {
             SaveRequest(ticket.Key, next, tx);
@@ -208,5 +218,6 @@ public sealed partial class Library
         movie.SubDelay = copy.SubDelay;
         movie.SubHidden = copy.SubHidden;
         if (ticket != null && next != null) ticket.Request = next;
+        if (ticket != null && report != null) ticket.Published = true;
     }
 }

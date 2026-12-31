@@ -237,6 +237,7 @@ public static class Ui
         var b = new Button { Content = content, Height = height };
         if (width.HasValue)
             b.Width = width.Value;
+        if (height <= 30) b.Padding = new(9, 1, 9, 2);
         if (style is "primary" or "ghost" or "active" or "danger" or "chip")
         {
             b.BorderThickness = new(0);

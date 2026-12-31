@@ -14,7 +14,10 @@ public sealed record CollectionArchive(int Version, List<Movie> Movies, Preferen
 public static class Archive
 {
     static bool Portable(string name) => Regex.IsMatch(name, @"\A[0-9a-f]{32}\.[A-Za-z0-9_.-]{1,150}\.srt\z", RegexOptions.IgnoreCase);
-    public static void Save(Library db, string target)
+    public static void Save(Library db, string target) => SaveContents(
+        new CollectionArchive(1, db.Items, db.Settings, Paths.Captions) { People = db.Book }, db.CaptionCopies(), target, default);
+
+    internal static void SaveContents(CollectionArchive data, Dictionary<string, string> owned, string target, CancellationToken ct)
     {
         if (File.Exists(target))
             throw new IOException("이미 존재하는 이름입니다. 새 파일 이름을 지정하세요.");
@@ -25,22 +28,24 @@ public static class Archive
             using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
             {
                 using (var stream = zip.CreateEntry("MoaPlay.json").Open())
-                    JsonSerializer.Serialize(stream, new CollectionArchive(1, db.Items, db.Settings, Paths.Captions) { People = db.Book });
-                foreach (var key in db.Items.SelectMany(m => m.Online?.ArtworkKeys() ?? []).Concat(db.Book.Photos()).Distinct())
+                    JsonSerializer.Serialize(stream, data);
+                foreach (var key in data.Movies.SelectMany(m => m.Online?.ArtworkKeys() ?? []).Concat(data.People.Photos()).Distinct())
                 {
+                    ct.ThrowIfCancellationRequested();
                     string art = Artwork.PathFor(key);
                     if (File.Exists(art))
                         zip.CreateEntryFromFile(art, "covers/" + key + ".jpg", CompressionLevel.NoCompression);
                 }
-                var owned = db.CaptionCopies();
-                foreach (string file in db.Items.SelectMany(m => m.Tracks.SelectMany(t => new[] { t.File, t.SourceFile ?? "" }).Append(m.Subtitle))
+                foreach (string file in data.Movies.SelectMany(m => m.Tracks.SelectMany(t => new[] { t.File, t.SourceFile ?? "" }).Append(m.Subtitle))
                     .Where(Library.CopyPath).Distinct(StringComparer.OrdinalIgnoreCase))
                 {
+                    ct.ThrowIfCancellationRequested();
                     if (owned.TryGetValue(Path.GetFileName(file), out var digest) && File.Exists(file) &&
                         (File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0 && Library.CaptionDigest(file) == digest)
                         zip.CreateEntryFromFile(file, "titles/" + Path.GetFileName(file));
                 }
             }
+            ct.ThrowIfCancellationRequested();
             File.Move(temp, target, false);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

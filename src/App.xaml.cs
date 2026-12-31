@@ -34,6 +34,12 @@ public partial class App : Application
                 return;
             }
 #endif
+            if (e.Args.Length == 2 && e.Args[0] == "--caption-session")
+            {
+                Paths.Init();
+                Shutdown(Task.Run(() => Speech.SessionWorker(e.Args[1])).GetAwaiter().GetResult());
+                return;
+            }
             if (e.Args.Length == 2 && e.Args[0] == "--caption-worker")
             {
                 Paths.Init();
@@ -60,6 +66,21 @@ public partial class App : Application
             if (e.Args.Contains("--review-check"))
             {
                 UiAudit.ReviewRun(this);
+                return;
+            }
+            if (e.Args.Contains("--automation-check"))
+            {
+                UiAudit.AutomationRun(this);
+                return;
+            }
+            if (e.Args.Contains("--collection-check"))
+            {
+                UiAudit.CollectionRun(this);
+                return;
+            }
+            if (e.Args.Contains("--inference-check"))
+            {
+                UiAudit.InferenceRun(this);
                 return;
             }
             if (e.Args.Contains("--librarytools-check"))
@@ -152,6 +173,7 @@ public partial class App : Application
             MainWindow = main;
             main.Closed += (_, _) =>
             {
+                Speech.ReleaseHost();
                 library.Dispose();
                 if (main.PendingInstall is { } install)
                     install.Commit();
@@ -181,7 +203,7 @@ public partial class App : Application
         catch (Exception ex)
         {
             Paths.Log("startup", ex);
-            if (!e.Args.Contains("--caption-worker"))
+            if (!e.Args.Contains("--caption-worker") && !e.Args.Contains("--caption-session"))
                 MessageBox.Show("프로그램을 시작할 수 없습니다.\n" + ex.GetBaseException().Message + "\n\n기록 위치  " + Paths.Root, "모아플레이", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
@@ -197,6 +219,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         instance?.Dispose();
+        Speech.ReleaseHost();
         base.OnExit(e);
     }
 }

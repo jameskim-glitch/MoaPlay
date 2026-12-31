@@ -3,7 +3,10 @@ using Whisper.net.LibraryLoader;
 
 namespace MoaPlay;
 
-internal sealed record SpeechWindow(double Start, double Length, SpeechPause[] Speech);
+internal sealed record SpeechWindow(double Start, double Length, SpeechPause[] Speech)
+{
+    internal SpeechPause[] Noise { get; init; } = [];
+}
 internal sealed record SyncEstimate(double Delay, double Match, double Original, double Separation, int Segments, bool Reliable);
 
 // Compare speech occupancy and subtitle occupancy, not the contents of the
@@ -41,7 +44,7 @@ internal static class AudioSync
     }
 
     internal static async Task<List<SpeechWindow>> Detect(string file, (double Start, double Length)[] windows, int audio,
-        IProgress<double> progress, CancellationToken ct)
+        IProgress<double> progress, CancellationToken ct, CaptionGate? gate = null)
     {
         var data = new List<SpeechWindow>();
         if (!File.Exists(Paths.Vad)) throw new InvalidDataException("Engine 폴더의 말소리 감지 모델을 확인하세요.");
@@ -58,7 +61,8 @@ internal static class AudioSync
         foreach (var (start, length) in windows)
         {
             token.ThrowIfCancellationRequested();
-            int samples = 0;
+            long samples = 0;
+            var noise = new List<SpeechPause>();
             var speech = new List<SpeechPause>();
             using var ff = Media.Launch(Paths.Ffmpeg, "-v", "error", "-nostdin", "-threads", "2", "-filter_threads", "1",
                 "-protocol_whitelist", "file,pipe,crypto,data", "-ss", Media.Num(start), "-i", file, "-t", Media.Num(length),
@@ -69,6 +73,11 @@ internal static class AudioSync
             {
                 while (true)
                 {
+                    if (gate?.Held == true)
+                    {
+                        timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+                        await gate.Continue(ct);
+                    }
                     timeout.CancelAfter(TimeSpan.FromSeconds(60));
                     int n = await ff.StandardOutput.BaseStream.ReadAtLeastAsync(buffer, buffer.Length, false, token);
                     token.ThrowIfCancellationRequested();
@@ -78,8 +87,10 @@ internal static class AudioSync
                     double origin = start + (double)samples / Rate;
                     if (!CaptionTiming.Stationary(pcm))
                     {
+                        int first = speech.Count;
                         foreach (var s in vad.DetectSpeech(pcm))
                             speech.Add(new(origin + s.Start.TotalSeconds, origin + s.End.TotalSeconds));
+                        noise.AddRange(SpeechRepair.Background(pcm, origin, speech.Skip(first).ToArray()));
                     }
                     samples += pcm.Length;
                     progress.Report(.95 * (done + (double)samples / Rate) / full);
@@ -88,7 +99,7 @@ internal static class AudioSync
                 await ff.WaitForExitAsync(token);
                 timeout.CancelAfter(Timeout.InfiniteTimeSpan);
                 if (ff.ExitCode != 0) throw new InvalidDataException("선택한 음성 트랙을 읽을 수 없습니다.");
-                if (samples > 0) data.Add(new(start, (double)samples / Rate, [.. speech]));
+                if (samples > 0) data.Add(new(start, (double)samples / Rate, [.. speech]) { Noise = [.. noise] });
             }
             finally { Media.Stop(ff); }
             done += length;

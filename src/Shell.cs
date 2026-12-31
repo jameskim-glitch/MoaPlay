@@ -45,8 +45,8 @@ public partial class Shell : FrameWindow
     bool suppress, ready, closing;
     internal bool RestartRequired { get; private set; }
     internal bool MaintenanceActive { get; private set; }
-    internal bool CanMaintain => !closing && !RestartRequired && PendingInstall == null && importing == null && !Jobs.Busy && !CatalogJobs.Busy && PlayerWindow == null;
-    internal string MaintenanceHint => PlayerWindow != null ? "재생 창을 닫고 다시 시도해 주세요." :
+    internal bool CanMaintain => !SavingBackup && !closing && !RestartRequired && PendingInstall == null && importing == null && !Jobs.Busy && !CatalogJobs.Busy && PlayerWindow == null;
+    internal string MaintenanceHint => SavingBackup ? "자동 백업을 마친 뒤 다시 시도하세요." : PlayerWindow != null ? "재생 창을 닫고 다시 시도해 주세요." :
         "폴더 스캔, 자막 작업과 작품 정보 조회를 마치거나 중지한 후 다시 시도해 주세요.";
     int page;
     internal List<Movie> VisibleItems = [];
@@ -71,8 +71,9 @@ public partial class Shell : FrameWindow
         Caption.Height = 50;
         var brand = Row(Logo(32).Space(19, 0, 8), Head("Moa", 21), Txt("Play", 21, Green, true)).At(HorizontalAlignment.Left);
         HeaderContent.Put(brand);
-        var topHint = HeaderContent.Put(Txt("내 PC 영상 라이브러리", 13, Dim).Space(218));
-        topHint.IsHitTestVisible = false;
+        var homeTools = HeaderContent.Put(Row().Space(210).At(HorizontalAlignment.Left));
+        homeTools.Put(ActionBtn("folder", "이동 파일 복구", RecoverPaths, "ghost", 33));
+        homeTools.Put(ActionBtn("star", "추천 및 통계", ShowInsights, "ghost", 33).Space(4));
         BuildWindowLinks();
         var sep = HeaderContent.Put(Box(null, Line, 0).Space(196, 13, 0, 13).At(HorizontalAlignment.Left, VerticalAlignment.Stretch));
         sep.Width = 1;
@@ -91,6 +92,7 @@ public partial class Shell : FrameWindow
         Nav(Section.Bookmarks, "북마크", "bookmark");
         Nav(Section.Rated, "별점 준 영상", "star");
         Nav(Section.Captioned, "자막 있는 영상", "cc");
+        AddTool("자막 작업 기록", "clock", ReportList);
         AddTool("스마트 재생목록", "playlist", OpenSmartLists);
         var sideDivider = nav.Put(Rule().Space(10, 18, 10, 17));
         var browseLabel = nav.Put(Txt("찾아보기", 12, Dim, true).Space(12, 0, 0, 10));
@@ -108,12 +110,15 @@ public partial class Shell : FrameWindow
             if (space <= 0 || count == 0)
                 return;
             bool compact = space < 116 + 44 * count;
+            bool tight = space < 72 + 26 * count;
+            sideHeader.ShowIf(!tight);
+            browseLabel.ShowIf(!tight);
             nav.Margin = new(13, compact ? 6 : 15, 13, 0);
             sideHeader.Margin = compact ? new(12, 3, 0, 5) : new(12, 6, 0, 11);
             sideDivider.Margin = compact ? new(10, 8, 10, 8) : new(10, 18, 10, 17);
             browseLabel.Margin = new(12, 0, 0, compact ? 6 : 10);
             double gap = compact ? space < 72 + 28 * count ? 0 : 2 : 3;
-            double row = compact ? Math.Clamp(Math.Floor((space - 72) / count) - gap, 24, 41) : 41;
+            double row = compact ? Math.Clamp(Math.Floor((space - (tight ? 25 : 72)) / count) - gap, 25, 41) : 41;
             foreach (var entry in nav.Children.OfType<Button>())
             {
                 entry.Height = row;
@@ -203,6 +208,12 @@ public partial class Shell : FrameWindow
         Closing += (_, e) =>
         {
             if (Countdown != null) CancelPowerOff("모아플레이 종료를 선택해 PC 종료를 취소했습니다.");
+            if (makingBackup != null)
+            {
+                e.Cancel = closeAfterBackup = true;
+                makingBackup.Cancel();
+                return;
+            }
             if (queueWindow is { HasPrompt: true })
             {
                 queueWindow.BringBack();
@@ -215,7 +226,7 @@ public partial class Shell : FrameWindow
                 return;
             }
             if ((Jobs.Busy || CatalogJobs.Busy || importing != null) && !Sheet.Confirm(this, "진행 중인 작업 중지",
-                Jobs.InBatch ? $"진행 중인 작업을 중지하고 종료할까요? 남은 자막 작업 {Jobs.Remaining:N0}개는 다음 실행 때 작업 목록에서 이어갈 수 있습니다. 번역은 50줄마다 저장합니다. 완료하지 않은 음성 인식은 처음부터 다시 처리합니다."
+                Jobs.InBatch ? $"진행 중인 작업을 중지하고 종료할까요? 남은 자막 작업 {Jobs.Remaining:N0}개는 다음 실행 때 작업 목록에서 이어갈 수 있습니다. 번역은 50줄마다 저장합니다. 음성 인식은 마지막 저장 구간부터 이어집니다."
                     : "현재 작업을 중지하고 모아플레이를 종료할까요? 이미 저장한 자막과 작품 정보는 유지됩니다.", "중지 후 종료"))
             {
                 e.Cancel = true;
@@ -236,6 +247,7 @@ public partial class Shell : FrameWindow
             resizeDelay.Stop();
             noticeDelay.Stop();
         };
+        ScheduleBackups();
         SetupStore();
         Jobs.PreserveEditor = m => PlayerWindow is { } v && v.Movie == m && v.HasCaptionDraft;
         Jobs.Changed += PowerChanged;

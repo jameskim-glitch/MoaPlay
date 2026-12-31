@@ -19,6 +19,11 @@ MODEL = 'Engine/Tri-1.8B-Translation.Q6_K.gguf'
 SOURCE = 'Source/MoaPlay-source.zip'
 CHECKSUMS = 'SHA256SUMS.txt'
 MANIFEST = 'MoaPlay-update.json'
+# The immutable ZIP is verified locally and linked from release notes. A v1
+# client resolves a model entry strictly against the SAME release, so never
+# emit such an entry for a cross-release pack. Installed files stay in place.
+PUBLISHED_PACK = 'MoaPlay-1.13.0-translation.zip'
+PUBLISHED_SHA = 'ff61e38e63aa07acc7b0377334f4d9541f5bbbabb0bfdbe27bf052786db282a7'
 SAMPLES = {'Sample/바다로 가는 기차.mp4', 'Sample/바다로 가는 기차.nfo'}
 FIXED = {MODEL, SOURCE, CHECKSUMS, 'MoaPlay.exe', '사용법.html', 'Engine/ffmpeg.exe',
          'Engine/ffprobe.exe', 'Engine/ggml-large-v3-turbo-q5_0.bin',
@@ -141,17 +146,29 @@ def package(args):
     hashes[CHECKSUMS] = hash_file(folder / CHECKSUMS)
     names = sorted(hashes)
     regular = [name for name in names if name != MODEL]
-    write_zip(model, folder, [MODEL], prefix, args.reuse_model)
+    if args.published_model:
+        shared = args.published_model.resolve(strict=True)
+        require(not args.reuse_model and shared.name == PUBLISHED_PACK and hash_file(shared) == PUBLISHED_SHA,
+                'Unexpected shared model archive')
+        entry, = inspect_zip(shared, [MODEL], 'MoaPlay-1.13.0/', hashes, 'translation')
+        require(entry['method'] == 0 and entry['offset'] == 82 and entry['size'] == 1489888640,
+                'Published translation member differs from UpdateFeed')
+        print('Reusing https://github.com/jameskim-glitch/MoaPlay/releases/download/v1.13.0/' + PUBLISHED_PACK)
+    else:
+        write_zip(model, folder, [MODEL], prefix, args.reuse_model)
     write_zip(app, folder, regular, prefix)
     files = inspect_zip(app, regular, prefix, hashes, 'app')
-    files += inspect_zip(model, [MODEL], prefix, hashes, 'translation')
-    require(all(p.stat().st_size < 2**31 for p in (app, model)), 'Split the archives before publishing')
+    artifacts = [app]
+    if not args.published_model:
+        files += inspect_zip(model, [MODEL], prefix, hashes, 'translation')
+        artifacts.append(model)
+    require(all(p.stat().st_size < 2**31 for p in artifacts), 'Split the archives before publishing')
     require(len(files) <= 1024 and sum(f['size'] for f in files) <= 8 * 1024**3, 'Manifest too large')
     index = dict(schema=1, product='MoaPlay', platform='win-x64', version=version, files=files)
     data = json.dumps(index, separators=(',', ':'), ensure_ascii=False).encode('utf8') + b'\n'
     require(len(data) <= 512 * 1024, 'Manifest too large')
     (out / MANIFEST).write_bytes(data)
-    artifacts = [app, model, out / MANIFEST]
+    artifacts.append(out / MANIFEST)
     if args.upgrade_from_160:
         require(version == '1.7.0', 'This one-time upgrade is for 1.7.0 only')
         old = args.upgrade_from_160.resolve(strict=True)
@@ -182,4 +199,5 @@ if __name__ == '__main__':
     parser.add_argument('--upgrade-from-160', type=Path, help='Full pristine 1.6.0 folder for the one-time starter ZIP')
     parser.add_argument('--combined', type=Path, help='Optional combined ZIP outside the assets folder')
     parser.add_argument('--reuse-model', action='store_true', help='Reuse the verified translation archive in output')
+    parser.add_argument('--published-model', type=Path, help='Check and reuse the unchanged v1.13.0 ZIP without republishing it')
     package(parser.parse_args())

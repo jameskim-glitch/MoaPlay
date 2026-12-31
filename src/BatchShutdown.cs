@@ -46,7 +46,7 @@ public partial class Shell
 
     string PowerBlock(int id)
     {
-        if (closing || !IsLoaded || Dispatcher.HasShutdownStarted || Jobs.BatchId != id || Jobs.Busy ||
+        if (SavingBackup || PrivacyScreen.Hidden || closing || !IsLoaded || Dispatcher.HasShutdownStarted || Jobs.BatchId != id || Jobs.Busy ||
             Jobs.Items.Count == 0 || MaintenanceActive || RestartRequired || PendingInstall != null ||
             importing != null || CatalogJobs.Busy)
             return "다른 작업이 있어 PC 종료를 취소했습니다.";

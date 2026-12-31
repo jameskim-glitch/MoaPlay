@@ -16,7 +16,7 @@ internal sealed class CaptionModelDialog
     readonly Button builtIn, external;
     readonly List<(TranslationMode Mode, Button Choose, Button Clear, TextBlock State, TextBlock Path)> links = [];
     readonly List<(CaptionModel Model, Button Action, TextBlock State)> rows = [];
-    readonly Button cancel, close;
+    readonly Button cancel, close, archive;
     readonly TextBlock activity;
     readonly ProgressBar meter;
     readonly ModelDownload downloader;
@@ -73,7 +73,9 @@ internal sealed class CaptionModelDialog
             rows.Add((model, action, state));
             internalPage.Put(Box(row, Card, 11, Line, 15).Space(0, 10));
         }
-        internalPage.Put(Txt("‘받기’를 누르면 Hugging Face에서 앱의 Engine 폴더로 내려받습니다.",
+        archive = internalPage.Put(Btn("GitHub 공개본에서 Tri 받기", async () => await Run(CaptionModels.Tri, true),
+            "chip", null, 34).Space(0, 12)).Hint("모아플레이 1.13.0의 동일한 모델을 검증해서 설치합니다.");
+        internalPage.Put(Txt("‘받기’는 Hugging Face를 사용합니다. Tri는 GitHub에서도 받을 수 있습니다.",
             13, Soft, false, true).Space(0, 13)).LineHeight = 20;
         externalPage.Put(Txt("직접 받은 GGUF 파일을 연결하세요", 17, White, true));
         externalPage.Put(Txt("두 모델은 앱에 포함되지 않습니다. 파일을 옮긴 뒤에는 새 위치를 다시 선택하세요.",
@@ -185,7 +187,8 @@ internal sealed class CaptionModelDialog
             action.Hint(model.Name + " " + action.Content);
             action.IsEnabled = active == null;
         }
-        builtIn.IsEnabled = external.IsEnabled = active == null;
+        archive.ShowIf(!File.Exists(CaptionModels.Tri.Local));
+        archive.IsEnabled = builtIn.IsEnabled = external.IsEnabled = active == null;
         foreach (var (mode, choose, clear, state, path) in links)
         {
             var link = db?.LinkedModel(mode);
@@ -206,7 +209,7 @@ internal sealed class CaptionModelDialog
         activity.ShowIf(activity.Text.Length > 0);
     }
 
-    async Task Run(CaptionModel model)
+    async Task Run(CaptionModel model, bool shared = false)
     {
         if (active != null) return;
         bool verify = File.Exists(model.Local);
@@ -230,7 +233,8 @@ internal sealed class CaptionModelDialog
                     meter.Value = (double)n / model.Size;
                     activity.Text = $"{model.Name}   ·   {n / 1e9:0.00} / {model.DisplaySize}   ·   {meter.Value:P0}";
                 });
-                await downloader.Fetch(model, Paths.Tools, progress, op.Token);
+                if (shared) await new UpdateFeed().SharedTri(Paths.Tools, progress, op.Token);
+                else await downloader.Fetch(model, Paths.Tools, progress, op.Token);
             }
             activity.Text = model.Name + (verify ? " 파일이 배포본과 일치합니다." : " 설치 완료   ·   자동 자막에서 선택할 수 있습니다.");
         }

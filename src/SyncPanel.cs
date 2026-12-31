@@ -48,6 +48,7 @@ public partial class Viewer
                 Movie.SubDelay = loadedDelay = offset;
                 delayValue.Text = SignedDelay(offset);
                 engine?.Set("sub-delay", Media.Num(offset));
+                if (dual) engine?.Set("secondary-sub-delay", Media.Num(offset));
                 w.Finish();
                 Tell("자막 싱크   " + SignedDelay(offset));
             }

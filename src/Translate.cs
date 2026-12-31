@@ -11,7 +11,7 @@ public static class Translate
 {
     public static string Model => CaptionModels.Tri.Local;
 
-    internal static string Prompt(string text, string source, TranslationMode mode, DialogueContext context, bool retry)
+    internal static string Prompt(string text, string source, TranslationMode mode, DialogueContext context, bool retry, TranslationStyle? style = null)
     {
         string phrase = Safe(text);
         if (mode == TranslationMode.Anis)
@@ -32,19 +32,21 @@ public static class Translate
                 $"Context for reference only:\n{reference}\nTranslate ONLY the following {source} subtitle into natural Korean. Match the speaker's politeness. Do not translate the context. Output only the translation:" :
                 retry ? "Translate the following text into Korean. Note that you should only output the translated result without any additional explanation:" :
                 "Translate the following line of dialogue into natural Korean. Match the speaker's politeness. Only output the translation:";
+            if (style is { Default: false })
+                instruction = style.Instruction + instruction.Replace("Match the speaker's politeness. ", style.Tone != 0 ? "" : "Match the speaker's politeness. ");
             // Tencent's 7B and 1.8B tokenizers use different control tokens.
             if (mode == TranslationMode.Hy7)
                 return $"<|startoftext|>{instruction}\n\n{phrase}<|extra_0|>";
             return $"<｜hy_begin▁of▁sentence｜><｜hy_User｜>{instruction}\n\n{phrase}<｜hy_Assistant｜>";
         }
         string kind = retry ? "dialogue" : "text";
-        return $"<|im_start|>user\nTranslate the following {source} {kind} into Korean:\n{phrase} <ko><|im_end|>\n<|im_start|>assistant\n";
+        return $"<|im_start|>user\n{(mode == TranslationMode.Catalog ? "" : style?.Instruction)}Translate the following {source} {kind} into Korean:\n{phrase} <ko><|im_end|>\n<|im_start|>assistant\n";
     }
 
     internal static async Task<List<Cue>> Korean(IReadOnlyList<Cue> input, string lang, bool cpu, Action<SpeechStatus> progress,
         CancellationToken ct, TranslationMode mode = TranslationMode.Dialogue, int contextRadius = 2,
         string? linkedFile = null, Cue[]? leading = null, Cue[]? trailing = null, DialogueContext[]? selectedContext = null,
-        TranslationJournal? journal = null, Action? ready = null)
+        TranslationJournal? journal = null, Action? ready = null, TranslationStyle? style = null)
     {
         if (input.Count == 0)
             throw new InvalidDataException("번역할 대사가 없습니다.");
@@ -74,12 +76,16 @@ public static class Translate
         progress(new(Math.Max(1, (int)(saved * 100d / input.Count)), $"{name} 한국어 번역 모델을 준비하고 있습니다",
             saved, Untranslated: journal?.Flags ?? 0, Saved: saved));
         ready?.Invoke();
-        NativeLibraryConfig.LLama.WithLogCallback((level, message) => { });
-        NativeLibraryConfig.All.WithCuda(false).WithVulkan(!cpu).WithAutoFallback(true);
+        if (!Speech.HasWeights)
+        {
+            NativeLibraryConfig.LLama.WithLogCallback((level, message) => { });
+            NativeLibraryConfig.All.WithCuda(false).WithVulkan(!cpu).WithAutoFallback(true);
+        }
         // The worker's working directory is Engine, even for Unicode installation paths.
         var options = new ModelParams(file) { ContextSize = 2048, GpuLayerCount = cpu ? 0 : 99,
             Threads = Math.Clamp(Environment.ProcessorCount / 2, 2, 8), BatchSize = 512 };
-        using var weights = LLamaWeights.LoadFromFile(options);
+        var weights = Speech.Weights(() => LLamaWeights.LoadFromFile(options));
+        using var releaseWeights = Speech.ReleaseAfterJob(weights);
         var executor = new StatelessExecutor(weights, options) { ApplyTemplate = false };
 
         async Task<string> Infer(string piece, DialogueContext context, bool retry)
@@ -94,7 +100,7 @@ public static class Translate
                     "<turn|>", "<|turn>", "<|channel>", "<eos>", "<|eos|>", "<|extra_0|>", "<|startoftext|>"]
             };
             var buffer = new StringBuilder();
-            string prompt = Prompt(piece, source, mode, context, retry);
+            string prompt = Prompt(piece, source, mode, context, retry, style);
             await foreach (string token in executor.InferAsync(prompt, config, ct))
             {
                 ready?.Invoke();

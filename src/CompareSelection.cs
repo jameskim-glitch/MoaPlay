@@ -27,11 +27,11 @@ internal sealed partial class TranslationCompare
 
     void EditTerms()
     {
-        if (Busy || new TermEditor(this, db).View.ShowForm() != true) return;
+        if (Busy || HasPrompt || new TermEditor(this, db).View.ShowForm() != true) return;
         sampleBook = new(db.Settings.TranslationTerms);
         if (Draft != null)
         {
-            Draft.SetTerms(db.Settings.TranslationTerms);
+            Draft.SetTerms(db.TermsFor(db.FindMovie(Draft.MovieKey)));
             termTargets.Clear();
             termTargets.UnionWith(Enumerable.Range(0, original.Length).Where(Draft.Matched));
             UpdateFilterLabels();
@@ -75,7 +75,9 @@ internal sealed partial class TranslationCompare
                 return (Index: i, Result: Draft.Evaluate(i, choices, termsOnly));
             }).ToArray(), ct);
             ct.ThrowIfCancellationRequested();
+            var prior = results.Select(t => Draft.Capture(t.Index)).ToArray();
             int picked = results.Count(r => Draft.AutoChoose(r.Index, r.Result));
+            if (picked > 0) Draft.Remember(prior);
             UpdateFilterLabels();
             RenderRows();
             SetStatus(picked == 0 ? "확실히 나은 후보가 없어 기존 번역을 유지했습니다. 재번역을 하거나 직접 고를 수 있습니다." :
@@ -95,6 +97,7 @@ internal sealed partial class TranslationCompare
     {
         if (Draft == null || Busy) return;
         int n = Draft.AutoCount;
+        Draft.Remember(Draft.Snapshot().Where(p => p.Reason != null).ToArray());
         Draft.UndoAutomatic();
         UpdateFilterLabels();
         if (Filter!.SelectedIndex == AutoFilter) Filter.SelectedIndex = Changed;

@@ -29,14 +29,16 @@ public sealed partial class Library
     {
         using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "DELETE FROM caption_progress WHERE k=$k";
+        cmd.CommandText = "DELETE FROM caption_progress WHERE k=$k; DELETE FROM speech_progress WHERE k=$k";
         cmd.Parameters.AddWithValue("$k", key);
         cmd.ExecuteNonQuery();
     }
 
     internal void PruneProgress() => Run("""
         DELETE FROM caption_progress WHERE NOT EXISTS
-          (SELECT 1 FROM preferences WHERE preferences.k='batch:'||caption_progress.k)
+          (SELECT 1 FROM preferences WHERE preferences.k='batch:'||caption_progress.k);
+        DELETE FROM speech_progress WHERE NOT EXISTS
+          (SELECT 1 FROM preferences WHERE preferences.k='batch:'||speech_progress.k);
         """);
 
     internal (int Done, int Total) SavedLines(string key)
@@ -95,7 +97,8 @@ internal sealed class TranslationJournal : IDisposable
         using var hash = SHA256.Create();
         using (var sink = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write))
             JsonSerializer.Serialize(sink, input);
-        return Convert.ToHexString(hash.Hash!);
+        var value = Convert.ToHexString(hash.Hash!);
+        return job.Style is { Default: false } s ? $"{value}:{s.Tone}:{s.Wording}" : value;
     }
 
     internal TranslationJournal(ResumePoint point, IReadOnlyList<Cue> source)

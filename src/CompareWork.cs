@@ -6,7 +6,7 @@ namespace MoaPlay;
 
 internal sealed partial class TranslationCompare
 {
-    // This cache belongs to one immutable subtitle snapshot and dies on close.
+    // Persisted for this immutable review pair and exact model settings.
     // Tri can join two adjacent cues in the uninterrupted sample preview only.
     readonly record struct RunKey(TranslationMode Mode, string Language, bool Cpu, int Radius, string Model,
         int GroupStart, int GroupLength);
@@ -29,9 +29,8 @@ internal sealed partial class TranslationCompare
 
     Column LoadColumn(TranslationMode mode)
     {
-        string link = "";
-        if (CaptionModels.Linked(mode) && db.LinkedModel(mode) is { } file)
-            link = file.FileName + "|" + file.Variant + "|" + string.Join(',', file.Modified);
+        var style = Draft?.Profile?.Style ?? db.Profile().Style;
+        string link = ReviewIdentity.Model(db, mode, style);
         bool grouped = Draft == null && mode == TranslationMode.Dialogue;
         var key = new RunKey(mode, Source, Cpu.IsChecked == true, CaptionModels.Surround(mode) ? Context.SelectedIndex : 0,
             link, grouped && scope.Length > 0 ? scope[0] : 0, grouped ? scope.Length : 0);
@@ -52,8 +51,8 @@ internal sealed partial class TranslationCompare
             description = $"{values.Count:N0}줄 · " + (rate == "" ? "완료" :
                 run.Lines == values.Count ? $"{run.Seconds:0.0}초 · {rate}" : rate);
         if (kept > 0) description += $" · 원문 {kept:N0}줄";
-        column.Info.Text = column.Error != null ? "실패 · 다시 시도" : description;
-        column.Info.ToolTip = column.Error ?? (rate == "" ? description :
+        column.Info.Text = column.Error != null ? "실패 · 다시 시도" : Blind ? $"{values.Count:N0}줄" : description;
+        column.Info.ToolTip = Blind ? column.Info.Text : column.Error ?? (rate == "" ? description :
             $"같은 설정으로 번역한 누적 {run.Lines:N0}줄   ·   {run.Seconds:0.0}초   ·   {rate}");
         column.Info.Foreground = Paint(kept > 0 || column.Error != null ? Amber : Soft);
     }
@@ -72,7 +71,7 @@ internal sealed partial class TranslationCompare
             Leading: sparse ? null : original[begin..indices[0]],
             Trailing: sparse ? null : original.Skip(indices[^1] + 1).Take(radius).ToArray(),
             SelectedContext: !sparse ? null : indices.Select(i => CaptionModels.Surround(mode)
-                ? CaptionTranslation.Surrounding(original, i, radius) : DialogueContext.Empty).ToArray());
+                ? CaptionTranslation.Surrounding(original, i, radius) : DialogueContext.Empty).ToArray()) { Style = Draft?.Profile?.Style ?? db.Profile().Style };
     }
 
     internal async Task Compare()
@@ -102,13 +101,13 @@ internal sealed partial class TranslationCompare
             {
                 ct.ThrowIfCancellationRequested();
                 int slot = index++;
-                string prefix = $"{index}/{pending.Length}  ·  {CaptionModels.Name(mode)}  ·  {indices.Length:N0}줄";
+                string prefix = $"{index}/{pending.Length}  ·  {VisibleName(mode)}  ·  {indices.Length:N0}줄";
                 var clock = Stopwatch.StartNew();
                 var progress = new Progress<SpeechStatus>(p =>
                 {
                     if (active != operation || ct.IsCancellationRequested || slot != index - 1 || column.Error != null) return;
                     bar.Value = (slot + Math.Clamp(p.Percent / 100d, 0, 1)) / pending.Length;
-                    SetStatus(prefix + "  ·  " + p.Message);
+                    SetStatus(prefix + "  ·  " + (Blind ? p.Percent + "%" : p.Message));
                 });
                 column.Info.Text = "번역 중…";
                 SetStatus(prefix + "  ·  준비 중");
@@ -127,6 +126,7 @@ internal sealed partial class TranslationCompare
                     }
                     column.Run.Lines += indices.Length;
                     column.Run.Seconds += clock.Elapsed.TotalSeconds;
+                    if (SaveDraft()) StoreRun(column.Run);
                     Summarize(mode, column);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

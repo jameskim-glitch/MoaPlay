@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Input;
 using Microsoft.Win32;
 using static MoaPlay.Ui;
 
@@ -43,7 +44,7 @@ public partial class Viewer
         return ko ? (active, file.FileName) : (new("외부 자막 · " + Path.GetFileName(file.FileName), file.FileName), loadedPath);
     }
 
-    async Task CompareCaptions(bool review)
+    async Task CompareCaptions(bool review, Key command = Key.None, CaptionReport? selectedReport = null)
     {
         if (reviewing || !CommitFields()) return;
         if (engine != null) engine.Paused = true;
@@ -97,12 +98,17 @@ public partial class Viewer
             int index = selected >= 0 && selected < original.Length && Math.Abs(original[selected].Start - time) <= .00051
                 ? selected : Enumerable.Range(0, original.Length).MinBy(i => Math.Abs(original[i].Start - time));
             string title = draft?.Label ?? (sourceLines.Count > 0 ? "연결된 원문" : "현재 자막");
-            var dialog = new TranslationCompare(this, Db, original, index, title, draft: draft, review: review);
+            if (selectedReport is { Fingerprint.Length: > 0 } && draft?.Fingerprint != selectedReport.Fingerprint)
+            { ShowMessage("자막이 작업 당시와 달라 이전 확인 목록을 적용하지 않았습니다.", true); return; }
+            var dialog = new TranslationCompare(this, Db, original, index, title, draft: draft, review: review,
+                focus: command != Key.None, report: selectedReport?.HasReview == true ? selectedReport : null);
+            if (command != Key.None) dialog.QuickReview(command);
             if (dialog.ShowForm() != true || draft == null) return;
             RefreshTracks();
             LoadSelected();
             ApplyTrack();
-            ShowMessage($"{draft.Count:N0}줄을 바꾼 검수본을 새 자막으로 저장하고 적용했습니다.");
+            ShowMessage(draft.Count == 0 ? $"기존 번역 {draft.Reviewed:N0}줄을 확인했습니다." :
+                $"{draft.Count:N0}줄을 바꾼 검수본을 새 자막으로 저장하고 적용했습니다.");
         }
         catch (Exception ex) { if (!closed) ShowMessage(ex.Message, true); }
         finally { reviewing = false; }

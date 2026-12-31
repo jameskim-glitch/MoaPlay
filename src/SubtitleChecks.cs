@@ -85,7 +85,7 @@ internal static class SubtitleChecks
         return issues;
     }
 
-    static int Tone(string text)
+    internal static int Tone(string text)
     {
         string line = text.TrimEnd('!', '?', '。', '.', '…', '！', '？', '"', '”', '\'', '」', ' ');
         return Polite.IsMatch(line) ? 1 : Casual.IsMatch(line) ? -1 : 0;

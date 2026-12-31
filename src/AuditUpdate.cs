@@ -18,6 +18,7 @@ public static partial class UiAudit
             Paths.Init();
             string root = Directory.CreateDirectory(Path.Combine(outdir, "테스트 설치 " + Guid.NewGuid().ToString("N"))).FullName;
             await UpdateTests(app, root);
+            await SharedModelCheck();
             Log("PASS");
             code = 0;
         }

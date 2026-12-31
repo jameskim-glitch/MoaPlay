@@ -42,7 +42,15 @@ public partial class Viewer
         Keys("Backspace", "직전 위치로 복귀. 다시 누르면 두 위치를 오갑니다.");
         Keys("Home   /   End", "처음 또는 마지막 장면으로 이동");
         Keys("Ctrl+PageUp / Down", "스마트 재생목록의 이전 영상 / 다음 영상");
+        Heading("재생 중 번역 검수");
+        Keys("Alt+Q   /   Alt+W", "현재 줄 표시  /  다른 모델로 해당 줄만 재번역");
+        Keys("Alt+E   /   Alt+R", "번역 후보 비교  /  원문과 번역 이중 자막");
+        Keys("Ctrl+Z   /   Ctrl+Y", "검수 창에서 선택 실행 취소  /  다시 실행");
         Heading("화면과 자막");
+        Keys("F7   /   F8", "화면·자막 설정  /  항상 위에 작은 화면");
+        Keys("휠  ·  드래그  ·  Ctrl+0", "확대  /  이동  /  배율과 위치 초기화");
+        Keys("Shift+휠", "음량 조절");
+        Keys("Ctrl+Shift+H", "재생을 멈추고 모든 모아플레이 창 숨기기 / 복귀");
         Keys("F   /   F11   ·   Esc", "전체 화면 전환  ·  드래그 취소 또는 돌아가기");
         Keys("[   /   ]   ·   ↑   /   ↓", "재생 속도 조절  ·  볼륨 조절  (M으로 음소거)");
         Keys("V   /   C   /   Ctrl+S", "자막 표시 전환  /  자막 작업실  /  편집 사본 저장");

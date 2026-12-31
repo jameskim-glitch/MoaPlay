@@ -224,6 +224,7 @@ public partial class Shell
         models.Put(Btn("번역 사전", () => new TermEditor(w, Db).View.ShowForm()).Space(0, 0, 7), 1);
         models.Put(Btn("예문 비교", () => TranslationCompare.Sample(w, Db)).Space(0, 0, 7), 2);
         models.Put(ActionBtn("cc", "자막 모델 관리", () => CaptionModelDialog.Show(w), "active"), 3);
+        w.Body.Put(Btn("번역 선호 설정 · 모델별 채택률", () => TranslationPreferences.Show(w, Db), "chip", null, 34).Space(0, 0, 0, 14));
         w.Body.Put(Rule().Space(0, 0, 0, 16));
         var manage = w.Body.Put(GridOf("* a").Space(0, 0, 0, 15));
         manage.Put(Col(Txt("개인정보 및 데이터 관리", 15, White, true),
@@ -269,7 +270,9 @@ public partial class Shell
         var profiles = w.Body.Put(Check("자동 조회가 켜져 있으면 프로필을 열 때 누락된 배우 정보 받기", Pref.AutoProfiles).Space(0, 14));
         w.Body.Put(Txt("작품은 상품 번호로, 프로필은 배우 번호로 FANZA에서 조회합니다. 파일명·경로, 영상과 직접 입력한 이름은 보내지 않습니다.", 13, Soft, false, true).Space(0, 10));
         w.Body.Put(Rule().Space(0, 21, 0, 17));
-        w.Body.Put(Txt("백업 및 복원", 14, Green, true));
+        var backupRow = w.Body.Put(GridOf("* a"));
+        backupRow.Put(Txt("백업 및 복원", 14, Green, true));
+        backupRow.Put(Btn("자동 백업 설정", () => AutomaticBackupOptions(w), "active", null, 32), 1);
         w.Body.Put(Txt("백업에 작품 정보, 북마크와 구간, 배우 프로필과 활동명 연결, 이미지와 앱에서 만든 자막을 포함합니다. 영상 원본과 외부 파일은 직접 보관하세요.", 13, Soft, false, true).Space(0, 10));
         w.Body.Put(Row(ActionBtn("download", "백업 저장", () => SaveBackup(w)).Space(0, 0, 6), ActionBtn("refresh", "백업 복원", () => RestoreBackup(w)).Space(0, 0, 6), ActionBtn("folder", "데이터 폴더", () => Reveal(Paths.Root))).Space(0, 13));
         var footer = w.Body.Put(GridOf("* a").Space(0, 16));

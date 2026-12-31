@@ -161,6 +161,39 @@ internal sealed class UpdateFeed
         }
     }
 
+    // This is the stored GGUF member of the fixed v1.13.0 archive. The
+    // server must honour the exact range. Verify the payload, not ZIP headers.
+    internal async Task SharedTri(string folder, IProgress<long> progress, CancellationToken cancel)
+    {
+        var model = CaptionModels.Tri;
+        var release = new UpdateRelease(new(1, 13, 0), [new("MoaPlay-1.13.0-translation.zip", 1489888842,
+            "ff61e38e63aa07acc7b0377334f4d9541f5bbbabb0bfdbe27bf052786db282a7")]);
+        var member = new UpdateEntry(Model, "translation", 82, model.Size, 0, model.Size, model.Sha256);
+        ValidateFile(member, release);
+        CheckRoot(folder);
+        string target = Path.Combine(folder, model.FileName);
+        CheckNode(target, false);
+        Require(!File.Exists(target), "기존 모델을 먼저 확인해 주세요.");
+        string part = Path.Combine(folder, $".moaplay-model-{Guid.NewGuid():N}.part");
+        try
+        {
+            await Receive(release, member, part, progress.Report, cancel).ConfigureAwait(false);
+            CheckRoot(folder);
+            CheckNode(part, false, true);
+            Require(await Hash(part, cancel).ConfigureAwait(false) is { } hash && Same(hash, model.Sha256),
+                "기본 번역 모델의 검증에 실패했습니다.");
+            cancel.ThrowIfCancellationRequested();
+            CheckRoot(folder);
+            CheckNode(part, false, true);
+            File.Move(part, target, false);
+        }
+        finally
+        {
+            try { CheckRoot(folder); CheckNode(part, false); File.Delete(part); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { }
+        }
+    }
+
     static async Task Inflate(string from, string to, long size, CancellationToken cancel)
     {
         await using var input = File.OpenRead(from);

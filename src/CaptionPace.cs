@@ -68,20 +68,21 @@ internal sealed class CaptionPace
     readonly Stopwatch watch = new();
     string model = "";
     int initial, full;
-    bool translate;
+    bool translate, saves;
     internal string Speed { get; private set; } = "";
     internal string Detail { get; private set; } = "";
     internal double SecondsLeft { get; private set; }
 
-    internal void Begin(string name, bool held, int done = 0, int total = 0)
+    internal void Begin(string name, bool held, int done = 0, int total = 0, bool checkpoint = true)
     {
         initial = done;
         full = total;
         translate = total > 0;
+        saves = checkpoint;
         model = name;
         Speed = "";
         SecondsLeft = 0;
-        Detail = translate ? done > 0 ? $"저장한 {done:N0}줄 다음부터 번역" : "번역 50줄마다 자동 저장" : "음성 인식 준비 중";
+        Detail = translate && !saves ? "의심 구간만 재번역 중" : translate ? done > 0 ? $"저장한 {done:N0}줄 다음부터 번역" : "번역 50줄마다 자동 저장" : "음성 인식 준비 중";
         watch.Reset();
         Pause(held);
     }
@@ -111,7 +112,7 @@ internal sealed class CaptionPace
         double remaining = translate ? full - status.Count : 99 - status.Percent;
         SecondsLeft = n >= 1 && remaining > 0 && elapsed >= 1 && status.Percent < 100 ? elapsed * remaining / n : 0;
         if (SecondsLeft > 0) pieces.Add(Estimate(SecondsLeft));
-        if (translate) pieces.Add(status.Saved > 0 ? $"중간 저장 {status.Saved:N0}줄" : "50줄마다 저장");
+        if (translate && saves) pieces.Add(status.Saved > 0 ? $"중간 저장 {status.Saved:N0}줄" : "50줄마다 저장");
         Detail = string.Join("   ·   ", pieces.Where(p => p.Length > 0));
     }
 }

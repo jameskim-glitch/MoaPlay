@@ -40,6 +40,7 @@ public class FrameWindow : Window
     // and the owner's native minimize, restore and move controls available.
     internal bool ShowForm()
     {
+        if (PrivacyScreen.Hidden) return false;
         if (Owner is not FrameWindow parent)
             throw new InvalidOperationException("대상 창이 필요합니다.");
         if (parent.prompt != null) { parent.BringBack(); return false; }
@@ -81,6 +82,7 @@ public class FrameWindow : Window
     protected FrameWindow(string title, bool dialog = false)
     {
         Title = title;
+        PreviewKeyDown += PrivacyScreen.KeyDownPreview;
         Style = (Style)Application.Current.FindResource(typeof(Window));
         FontFamily = (FontFamily)Application.Current.FindResource("AppFont");
         ResizeMode = dialog ? ResizeMode.NoResize : ResizeMode.CanResize;

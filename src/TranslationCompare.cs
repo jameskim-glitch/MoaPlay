@@ -43,11 +43,15 @@ internal sealed partial class TranslationCompare : FrameWindow
     string Source => Languages[Math.Max(0, InputLanguage.SelectedIndex)];
     internal bool Busy => active != null;
     internal TranslationCompare(Window owner, Library db, Cue[] original, int start, string title, bool example = false,
-        ReviewDraft? draft = null, bool review = false) : base(review ? "번역 검수" : "번역 비교")
+        ReviewDraft? draft = null, bool review = false, bool focus = false, CaptionReport? report = null) : base(review ? "번역 검수" : "번역 비교")
     {
         this.db = db;
         Draft = draft;
-        draft?.SetTerms(db.Settings.TranslationTerms);
+        if (draft != null)
+        {
+            draft.Profile = db.Profile();
+            draft.SetTerms(db.TermsFor(db.FindMovie(draft.MovieKey)));
+        }
         this.original = original;
         Owner = owner;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -70,7 +74,8 @@ internal sealed partial class TranslationCompare : FrameWindow
         var body = Stage.Put(GridOf("*", "a a * a a").Space(20, 13, 20, 14));
         body.Put(controls);
         var top = controls.Put(GridOf("* a a a a a a"));
-        top.Put(Head(title, 18).Hint(title).Space(0, 0, 14));
+        originalTitle = title;
+        top.Put(maskedTitle.Space(0, 0, 14));
         top.Put(Txt($"{original.Length:N0}줄", 14, Green, true).Space(0, 0, 16), 1);
         AddReviewTools(top);
         top.Put(Btn("자막 모델 관리", () =>
@@ -107,10 +112,18 @@ internal sealed partial class TranslationCompare : FrameWindow
             Choices.Add(mode, item);
             item.Click += (_, _) => Preview();
         }
+        list.Put(blind.Space(0, 0, 14, 5)).Hint("모델을 먼저 고른 뒤 체크하면 순서를 섞고 이름을 가립니다. 해제하면 이름을 확인할 수 있습니다.");
+        blind.Click += (_, _) => ToggleBlind();
         if (draft != null)
         {
             list.Put(autoAfter.Space(0, 0, 0, 5));
             BuildReviewBar();
+            var extra = controls.Put(GridOf("* a a a a").Space(0, 0, 0, 8));
+            extra.Put(progressText);
+            extra.Put(Btn("실행 취소", () => Step(false), "chip", null, 29).Hint("Ctrl+Z").Space(0, 0, 5), 1);
+            extra.Put(Btn("다시 실행", () => Step(true), "chip", null, 29).Hint("Ctrl+Y").Space(0, 0, 5), 2);
+            extra.Put(Btn("다음 의심 대사", NextConcern, "active", null, 29).Space(0, 0, 5), 3);
+            extra.Put(Btn("초안 폐기", Discard, "ghost", null, 29), 4);
         }
         else controls.Put(summary.Space(0, 6, 0, 10));
         body.Put(header, 0, 1);
@@ -141,13 +154,13 @@ internal sealed partial class TranslationCompare : FrameWindow
                 closing = e.Cancel = true;
                 active.Cancel();
             }
-            else if (!saved && Draft is { Count: > 0 } && !Dispatcher.HasShutdownStarted)
-                e.Cancel = !Sheet.Confirm(this, "번역 선택을 버릴까요?",
-                    $"선택한 {Draft.Count:N0}줄이 저장되지 않았습니다. 닫으면 이번 검수에서 고른 번역이 사라집니다.", "저장 안 하고 닫기", true);
+            else e.Cancel = !CloseReview();
         };
         PreviewKeyDown += (_, e) =>
         {
             if (HasPrompt || e.Handled) return;
+            if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.Z or Key.Y && Draft != null && !First.IsKeyboardFocusWithin)
+            { e.Handled = true; Step(e.Key == Key.Y); }
             if (e.Key == Key.Escape) { e.Handled = true; Close(); }
             if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control && save.IsEnabled && Draft != null)
             { e.Handled = true; SaveReview(); }
@@ -159,7 +172,15 @@ internal sealed partial class TranslationCompare : FrameWindow
             termTargets.UnionWith(Enumerable.Range(0, original.Length).Where(draft.Matched));
             if (review && flaggedTargets.Count == 0 && termTargets.Count > 0) Filter!.SelectedIndex = TermsFilter;
         }
-        Preview(true);
+        LoadDraft(start, focus, report, review);
+        Preview(!Resumed && report == null);
+        tracking = draft != null;
+        if (Resumed) SetStatus($"검수 초안을 복원했습니다. 마지막 대사는 {lastLine + 1:N0}번 줄입니다.");
+        if (stale)
+        {
+            SetStatus("자막이 바뀌어 이전 초안을 적용하지 않았습니다. 초안 폐기 후 다시 열면 새로 시작합니다.", true);
+            progressText.Text = "이전 초안 보존 중 · 자동 저장 꺼짐";
+        }
     }
 
     void RefreshModels(bool select)
@@ -186,6 +207,7 @@ internal sealed partial class TranslationCompare : FrameWindow
 
     void SetStatus(string message, bool error = false)
     {
+        message = Mask(message);
         status.Text = message;
         status.ToolTip = message;
         status.Foreground = Paint(error ? Amber : Soft);
@@ -193,13 +215,14 @@ internal sealed partial class TranslationCompare : FrameWindow
 
     void SaveReview()
     {
-        if (Busy || saved || Draft is not { Count: > 0 } || Owner is not Viewer viewer) return;
+        if (Busy || saved || Draft == null || Draft.Count == 0 && Draft.Reviewed == 0 || Owner is not Viewer viewer) return;
         try
         {
-            Draft.Save(db, viewer.Movie);
+            Draft.Save(db, viewer.Movie, RecordDecisions);
         }
         catch (Exception ex) { SetStatus(ex.Message, true); return; }
         saved = true;
+        disposedDraft = true;
         Stage.IsEnabled = false;
         // Finish after any nested 'discard changes' prompt has unwound.
         // Closing the same WPF window twice inside OnClosing is not allowed.
@@ -238,7 +261,7 @@ internal sealed partial class TranslationCompare : FrameWindow
         var headers = new List<string> { "줄", "시작", "종료", "원문" };
         if (Draft != null) headers.AddRange(["확인 이유", "기존 번역", "최종 번역"]);
         var modes = columns.Where(p => scope.Any(p.Value.Values.ContainsKey)).Select(p => p.Key).ToArray();
-        headers.AddRange(modes.Select(CaptionModels.Name));
+        headers.AddRange(modes.Select(VisibleName));
         lines.Add(string.Join('\t', headers));
         foreach (int i in scope)
         {

@@ -204,6 +204,21 @@ public sealed class Player : IDisposable
         Set("sub-delay", Media.Num(delay));
         return Command("sub-add", NativePath(path), "select");
     }
+    internal bool AddSecond(string path, double delay)
+    {
+        if (!Loaded || !File.Exists(path)) return false;
+        string primary = Get("sid");
+        int prior = (int)Number("track-list/count");
+        if (!Command("sub-add", NativePath(path), "auto")) return false;
+        for (int i = (int)Number("track-list/count") - 1; i >= prior; i--)
+        {
+            if (Get($"track-list/{i}/type") != "sub") continue;
+            if (primary != Get("sid")) Set("sid", primary);
+            return Set("secondary-sid", Get($"track-list/{i}/id")) &&
+                Set("secondary-sub-delay", Media.Num(delay));
+        }
+        return false;
+    }
     public void Dispose()
     {
         nint h = Interlocked.Exchange(ref handle, 0);

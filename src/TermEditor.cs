@@ -7,6 +7,7 @@ namespace MoaPlay;
 internal sealed class TermEditor
 {
     readonly Library db;
+    readonly string movieKey, actorKey;
     internal readonly Sheet View;
     internal readonly TextBox Source = Input(""), Preferred = Input(""), Existing = Input(""), Query = Input("", 32);
     internal readonly CheckBox Auto;
@@ -17,11 +18,14 @@ internal sealed class TermEditor
     TranslationTerm? editing;
     int limit = 30;
 
-    internal TermEditor(Window owner, Library db)
+    internal TermEditor(Window owner, Library db, string movie = "", string actor = "", Correction? suggestion = null)
     {
         this.db = db;
-        terms = [.. db.Settings.TranslationTerms];
-        View = new(owner, "개인 번역 사전", Math.Min(730, SystemParameters.WorkArea.Width - 30));
+        movieKey = movie;
+        actorKey = actor;
+        terms = movie != "" ? db.Local<List<TranslationTerm>>("film-terms", movie) ?? new() :
+            actor != "" ? db.Local<List<TranslationTerm>>("actor-terms", "", actor) ?? new() : [.. db.Settings.TranslationTerms];
+        View = new(owner, movie != "" ? "이 영상의 번역 사전" : actor != "" ? "배우별 번역 사전" : "개인 번역 사전", Math.Min(730, SystemParameters.WorkArea.Width - 30));
         var body = View.Body;
         body.Put(Head("이름과 말투를 내 취향에 맞게", 18));
         body.Put(Txt("원문 한 줄이 일치하면 선호 표현을 제안합니다. 문장 안의 단어를 바꾸려면 기존 번역도 입력하세요.",
@@ -45,6 +49,13 @@ internal sealed class TermEditor
         Auto = body.Put(Check("자동·일괄 번역 시 사전 적용본을 함께 저장하고 선택", db.Settings.MakeGlossaryCopy).Space(0, 5));
         body.Put(Txt("적용 가능한 줄이 있을 때만 사본을 추가합니다. 모델 번역도 남겨 두며 ‘번역 검수’에서 한 줄씩 되돌릴 수 있습니다.",
             13, Soft, false, true).Space(0, 8)).LineHeight = 20;
+        if (movie != "" || actor != "") Auto.ShowIf(false);
+        if (suggestion != null)
+        {
+            Edit(terms.FirstOrDefault(t => t.Source == suggestion.Source));
+            Source.Text = suggestion.Source;
+            Preferred.Text = suggestion.Preferred;
+        }
         View.Option("취소");
         View.Option("사전 저장", Save, true);
         Draw();
@@ -107,6 +118,15 @@ internal sealed class TermEditor
         var old = (p.TranslationTerms, p.MakeGlossaryCopy);
         try
         {
+            if (movieKey.Length > 0 || actorKey.Length > 0)
+            {
+                if (movieKey != "" && db.FindMovie(movieKey) == null) throw new InvalidDataException("영상이 목록에서 사라졌습니다.");
+                string area = movieKey != "" ? "film-terms" : "actor-terms";
+                if (terms.Count == 0) db.DeleteLocal(area, movieKey, actorKey);
+                else db.PutLocal(area, terms, movieKey, actorKey);
+                View.Finish();
+                return;
+            }
             p.TranslationTerms = [.. terms];
             p.MakeGlossaryCopy = Auto.IsChecked == true;
             db.SaveSettings();

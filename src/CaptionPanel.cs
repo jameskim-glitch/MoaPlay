@@ -61,9 +61,10 @@ public partial class Viewer
         holdTask.Padding = new(6, 2, 6, 2);
         messages.Put(Row(holdTask, cancelTask), 1);
         messages.Put(jobbar.Space(0, 4, 0, 4), 0, 1, 2);
-        var choice = root.Put(GridOf("* a").Space(0, 6, 0, 3), 0, 3);
+        var choice = root.Put(GridOf("* a a").Space(0, 6, 0, 3), 0, 3);
         choice.Put(track);
         choice.Put(IconBtn("cc", "자막 표시 전환   V", ToggleSubtitles, 34, Green).Space(4), 1);
+        choice.Put(IconBtn("more", "자막 도구 · 부분 재인식, 싱크와 표시 설정", SubtitleTools, 34, Soft).Space(3), 2);
         track.SelectionChanged += (_, _) => SelectTrack();
         var editBar = root.Put(GridOf("* a a a a").Space(0, 1, 0, 4), 0, 4);
         editBar.Put(total);
@@ -446,6 +447,7 @@ public partial class Viewer
         Movie.SubHidden = !Movie.SubHidden;
         loadedHidden = Movie.SubHidden;
         engine.Set("sub-visibility", Movie.SubHidden ? "no" : "yes");
+        engine.Set("secondary-sub-visibility", Movie.SubHidden ? "no" : "yes");
         Db.Save(Movie);
         Tell(Movie.SubHidden ? "자막 끔" : "자막 켬");
         UpdateCc();
@@ -458,6 +460,7 @@ public partial class Viewer
                 ShowMessage("자막을 열지 못했습니다. 파일 위치를 확인하세요.", true);
             engine.Set("sub-visibility", Movie.SubHidden ? "no" : "yes");
             engine.Set("sub-delay", Media.Num(Movie.SubDelay));
+            ShowSecond();
         }
         UpdateCc();
     }
@@ -468,6 +471,7 @@ public partial class Viewer
         Db.Save(Movie);
         delayValue.Text = Movie.SubDelay.ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture) + "초";
         engine?.Set("sub-delay", Media.Num(Movie.SubDelay));
+        if (dual) engine?.Set("secondary-sub-delay", Media.Num(Movie.SubDelay));
     }
     string? LinkedOriginal => newTrack ? null : Movie.Tracks.FirstOrDefault(t => t.File == loadedPath)?.SourceFile;
     void GenerateDialog()

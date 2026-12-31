@@ -100,7 +100,7 @@ internal sealed class DialogueSearch
     }
     void Select(DialogueMatch item) { Selection = item; View.Finish(); }
 
-    static string Normalize(string line) => Times.Normal(CaptionTranslation.Clean(line));
+    internal static string Normalize(string line) => Times.Normal(CaptionTranslation.Clean(line));
     internal static (List<DialogueMatch> Items, int Omitted) Find(DialogueTrack[] input, string query,
         IProgress<int>? progress, CancellationToken token)
     {
@@ -150,13 +150,30 @@ internal sealed class DialogueSearch
         try
         {
             if (delay) await Task.Delay(170, token);
-            var (items, omitted) = await Task.Run(() => Find(tracks, text, progress, token), token);
+            string indexing = "";
+            var (items, omitted) = await Task.Run(() =>
+            {
+                if (single) return Find(tracks, text, progress, token);
+                try
+                {
+                    var matches = DialogueIndex.Find(tracks, text, progress, token);
+                    indexing = $"   ·   색인 갱신 {matches.Updated:N0}개";
+                    return (matches.Hits, matches.Omitted);
+                }
+                catch (Microsoft.Data.Sqlite.SqliteException ex)
+                {
+                    token.ThrowIfCancellationRequested();
+                    Paths.Log("dialogue-index", ex);
+                    indexing = "   ·   파일에서 직접 검색";
+                    return Find(tracks, text, progress, token);
+                }
+            }, token);
             if (active != request || token.IsCancellationRequested) return;
             result = single ? items.OrderBy(x => x.Line.Start).ToArray() : items;
             status.Text = (result.Count == 0 ? "일치하는 대사가 없습니다." :
                 $"{result.Select(r => r.Track.Key).Distinct().Count():N0}편   ·   대사 {result.Count:N0}개" +
                 (result.Count >= Maximum ? "까지 표시" : "   ·   Enter로 첫 결과 재생")) +
-                (omitted == 0 ? "" : $"   ·   읽지 못한 자막 {omitted:N0}개");
+                (omitted == 0 ? "" : $"   ·   읽지 못한 자막 {omitted:N0}개") + indexing;
             Draw();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

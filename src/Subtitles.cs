@@ -113,12 +113,16 @@ public sealed record SpeechJob(string FilePath, string Language, bool Cpu, doubl
     TranslationMode Translation = TranslationMode.Dialogue, int ContextRadius = 2, string? LinkedFile = null,
     Cue[]? Leading = null, Cue[]? Trailing = null, DialogueContext[]? SelectedContext = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore] internal PassPlan? Plan { get; init; }
     [System.Text.Json.Serialization.JsonInclude] internal ResumePoint? Resume { get; init; }
+    [System.Text.Json.Serialization.JsonInclude] internal SpeechPoint? AudioResume { get; init; }
+    [System.Text.Json.Serialization.JsonInclude] internal TranslationStyle? Style { get; init; }
+    [System.Text.Json.Serialization.JsonInclude] internal bool Enhance { get; init; }
     [System.Text.Json.Serialization.JsonInclude] internal string? RunGate { get; init; }
 }
 public sealed record SpeechStatus(int Percent, string Message, int Count = 0, bool Failed = false, int Untranslated = 0, int Saved = 0);
 
-public static class Speech
+public static partial class Speech
 {
     const int Rate = 16000;
     static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
@@ -156,12 +160,16 @@ public static class Speech
         var tracks = new List<string>();
         var info = await Media.Probe(job.FilePath, ct, tracks);
         int audio = SelectAudio(job, tracks);
+        using var journal = job.AudioResume != null ? new SpeechJournal(job.AudioResume, job) : null;
+        long consumedPrefix = journal?.Samples ?? 0;
+        double skip = consumedPrefix / (double)Rate;
         double full = Math.Max(0, info.Duration - job.Offset);
         if (job.Length > 0)
             full = full > 0 ? Math.Min(full, job.Length) : job.Length;
         progress(new(1, "음성 인식 모델을 준비하고 있습니다"));
         RuntimeOptions.RuntimeLibraryOrder = job.Cpu ? [RuntimeLibrary.Cpu] : [RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu];
-        using var factory = WhisperFactory.FromPath(Path.GetFileName(model), new WhisperFactoryOptions { UseGpu = !job.Cpu, UseFlashAttention = true });
+        var factory = Weights(() => WhisperFactory.FromPath(Path.GetFileName(model), new WhisperFactoryOptions { UseGpu = !job.Cpu, UseFlashAttention = true }));
+        using var releaseFactory = ReleaseAfterJob(factory);
         var builder = factory.CreateBuilder().WithThreads(Math.Clamp(Environment.ProcessorCount / 2, 2, 8)).WithNoContext().WithTemperature(0).WithTemperatureInc(.2f)
             .WithTokenTimestamps().WithMaxSegmentLength(88).SplitOnWord().WithProbabilities();
         if (job.Recognition is RecognitionMode.Detailed or RecognitionMode.Large)
@@ -177,13 +185,13 @@ public static class Speech
             .WithMinSpeechDuration(TimeSpan.FromMilliseconds(180)).WithMinSilenceDuration(TimeSpan.FromMilliseconds(360))
             .WithSpeechPadding(TimeSpan.FromMilliseconds(200)).WithMaxSpeechDuration(TimeSpan.FromSeconds(24)).Build();
         var backend = RuntimeOptions.LoadedLibrary == RuntimeLibrary.Vulkan ? "Vulkan" : "CPU";
-        var args = new List<string> { "-v", "error", "-nostdin", "-threads", "2", "-protocol_whitelist", "file,pipe,crypto,data", "-ss", Media.Num(job.Offset), "-i", job.FilePath };
+        var args = new List<string> { "-v", "error", "-nostdin", "-threads", "2", "-protocol_whitelist", "file,pipe,crypto,data", "-ss", (job.Offset + skip).ToString("0.#######", CultureInfo.InvariantCulture), "-i", job.FilePath };
         if (job.Length > 0)
-            args.AddRange(["-t", Media.Num(job.Length)]);
-        args.AddRange(["-map", "0:a:" + audio.ToString(CultureInfo.InvariantCulture), "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-af", "aresample=async=1:first_pts=0", "-f", "f32le", "pipe:1"]);
+            args.AddRange(["-t", Media.Num(Math.Max(.001, job.Length - skip))]);
+        args.AddRange(["-map", "0:a:" + audio.ToString(CultureInfo.InvariantCulture), "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-af", job.Enhance ? "aresample=async=1:first_pts=0,highpass=f=90,lowpass=f=7300,afftdn=nr=12:nf=-35,dynaudnorm=f=100:g=7" : "aresample=async=1:first_pts=0", "-f", "f32le", "pipe:1"]);
         using var ff = Media.Launch(Paths.Ffmpeg, args.ToArray());
         using var reg = ct.Register(() => Media.Stop(ff));
-        var lines = new List<Cue>();
+        var lines = journal?.Prefix ?? new List<Cue>();
         void Report(double t)
         {
             progress(new(full > 0 ? Math.Clamp((int)(t / full * 98) + 1, 1, 99) : 1, $"음성 인식 중   ·   {backend}   ·   {Times.Clock(t)}" + (full > 0 ? $" / {Times.Clock(full)}" : ""), lines.Count));
@@ -194,8 +202,8 @@ public static class Speech
             // Bound memory even for feature-length files, carrying a short context across cuts.
             var buffer = new byte[Rate * 4 * 92];
             int pending = 0;
-            long samplesDone = 0;
-            Report(0);
+            long samplesDone = consumedPrefix;
+            Report(skip);
             while (true)
             {
                 ready?.Invoke();
@@ -286,6 +294,7 @@ public static class Speech
                 Report(samplesDone / (double)Rate);
                 if (last)
                     break;
+                journal?.Save(samplesDone, lines);
                 pending = n - consumed * 4;
                 Buffer.BlockCopy(buffer, consumed * 4, buffer, 0, pending);
             }
@@ -322,7 +331,7 @@ public static class Speech
         try { Write(id, "status", status); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
-    public static async Task<int> Worker(string id)
+    public static async Task<int> Worker(string id, SpeechJob? input = null)
     {
         if (!Guid.TryParseExact(id, "N", out _) || !File.Exists(JsonFile(id, "job")))
             return 2;
@@ -330,7 +339,7 @@ public static class Speech
         {
             // Each model runs in its own process. Only this child changes the current directory.
             Directory.SetCurrentDirectory(Paths.Tools);
-            var job = JsonSerializer.Deserialize<SpeechJob>(File.ReadAllText(JsonFile(id, "job")), JsonOptions)!;
+            var job = input ?? JsonSerializer.Deserialize<SpeechJob>(File.ReadAllText(JsonFile(id, "job")), JsonOptions)!;
             using var gate = CaptionGate.Open(job.RunGate);
             Action? ready = gate == null ? null : gate.Wait;
             ready?.Invoke();
@@ -350,7 +359,7 @@ public static class Speech
             }
             var result = job.TranslateLines is { Length: > 0 } rows ?
                 await Translate.Korean(rows, job.Language, job.Cpu, Report, CancellationToken.None, job.Translation,
-                    job.ContextRadius, job.LinkedFile, job.Leading, job.Trailing, job.SelectedContext, journal, ready) :
+                    job.ContextRadius, job.LinkedFile, job.Leading, job.Trailing, job.SelectedContext, journal, ready, job.Style) :
                 await Recognize(job, Report, CancellationToken.None, ready);
             ready?.Invoke();
             Subs.Export(Path.Combine(JobFolder(id), "result.srt"), result);
@@ -401,19 +410,12 @@ public static class Speech
         try
         {
             Write(id, "job", job);
-            using var worker = new Process { StartInfo = new ProcessStartInfo(Environment.ProcessPath!) { CreateNoWindow = true, UseShellExecute = false } };
-            worker.StartInfo.ArgumentList.Add("--caption-worker");
-            worker.StartInfo.ArgumentList.Add(id);
-            if (!worker.Start())
-                throw new IOException("자막 작업을 시작할 수 없습니다.");
-            using var reg = token.Register(() => Media.Stop(worker));
-            var exit = worker.WaitForExitAsync();
+            var exit = RunInHost(job, id, token);
             SpeechStatus? status = null;
             while (true)
             {
                 if (!exit.IsCompleted)
                     await Task.WhenAny(exit, Task.Delay(300));
-                token.ThrowIfCancellationRequested();
                 try
                 {
                     var path = JsonFile(id, "status");
@@ -435,15 +437,23 @@ public static class Speech
                 if (exit.IsCompleted)
                     break;
             }
-            await exit;
+            int code = await exit;
             token.ThrowIfCancellationRequested();
-            if (worker.ExitCode != 0)
+            if (code != 0)
             {
                 if (status?.Failed == true && (status.Message.StartsWith("대사") || status.Message.Contains("오디오") || status.Message.StartsWith("음성 트랙")))
                     throw new InvalidDataException(status!.Message);
                 throw new IOException(status?.Failed == true ? status.Message : "자막 작업이 중단됐습니다. CPU 모드로 다시 시도하세요.");
             }
-            return Subs.Read(Path.Combine(folder, "result.srt"));
+            var result = Subs.Read(Path.Combine(folder, "result.srt"));
+            idle.Change(15000, Timeout.Infinite);
+            return result;
+        }
+        catch
+        {
+            DropHost();
+            token.ThrowIfCancellationRequested();
+            throw;
         }
         finally
         {

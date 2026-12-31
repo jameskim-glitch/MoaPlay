@@ -93,18 +93,24 @@ internal sealed partial class ReviewDraft
         return merged;
     }
 
-    internal void Save(Library db, Movie movie)
+    internal void Save(Library db, Movie movie, Func<string, string, Action<Microsoft.Data.Sqlite.SqliteTransaction>>? decisions = null)
     {
-        if (Count == 0) throw new InvalidDataException("바꿀 번역을 한 줄 이상 골라 주세요.");
+        if (Count == 0 && decisions == null) throw new InvalidDataException("바꿀 번역을 한 줄 이상 골라 주세요.");
         if (movie.Key != movieKey || movie.FilePath != moviePath || db.FindMovie(movieKey) != movie ||
             movie.Subtitle != playing || !File.Exists(SourcePath) || !File.Exists(CurrentPath) ||
             !Subs.Read(SourcePath).SequenceEqual(Source) || !Subs.Read(CurrentPath).SequenceEqual(Current))
             throw new InvalidDataException("검수 중에 영상 또는 자막이 바뀌었습니다. 원문과 번역을 다시 열어 주세요.");
+        if (Count == 0)
+        {
+            db.UpdateWorkspace(decisions!(CurrentPath, Fingerprint));
+            return;
+        }
         var merged = Merge();
         int remaining = merged.Where((row, i) => SubtitleChecks.Inspect(Source[i], row).HasFlag(ReviewIssue.Original)).Count();
         string label = $"한국어 번역 · 검수본 {Count:N0}줄 수정  ·  {DateTime.Now:MM/dd HH:mm}" +
             (partial ? " · 일부 자막" : "") + (remaining > 0 ? $" · 원문 잔여 {remaining:N0}줄" : "");
         string path = db.SaveCaptionCopy(movie, merged, "ko");
-        db.CommitCaption(movie, label, path, SourcePath, true, null, null, preserveDelay: true);
+        db.CommitCaption(movie, label, path, SourcePath, true, null, null, preserveDelay: true,
+            finishReview: decisions?.Invoke(path, ReviewIdentity.Content(Source, merged)));
     }
 }

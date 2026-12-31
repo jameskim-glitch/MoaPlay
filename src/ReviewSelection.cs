@@ -4,6 +4,7 @@ namespace MoaPlay;
 
 internal sealed partial class ReviewDraft
 {
+    internal TranslationProfile? Profile { get; set; }
     readonly Dictionary<int, TranslationTerm[]> terms = [];
     readonly Dictionary<int, Choice> suggestions = [];
     readonly HashSet<int> paired = [], manual = [];
@@ -25,7 +26,8 @@ internal sealed partial class ReviewDraft
         {
             var rows = Subs.Read(other.File);
             if (!CaptionTasks.SameTimes(Source, rows)) return;
-            string title = current.Label.Contains("사전 적용") ? "사전 적용 전" : "사전 적용본";
+            string title = current.Label.Contains("자동 검수") ? "최초 번역" : other.Label.Contains("자동 검수") ? "자동 검수본" :
+                current.Label.Contains("사전 적용") ? "사전 적용 전" : "사전 적용본";
             for (int i = 0; i < rows.Count; i++)
             {
                 if (!CanChoose(i, rows[i].Text)) continue;
@@ -64,7 +66,7 @@ internal sealed partial class ReviewDraft
         var options = new List<Choice> { new("기존 번역", Current[i].Text) };
         // An old glossary pair stays available for manual undo. It must not
         // override an edited or deleted rule when running automatic selection.
-        if (!termsOnly) options.AddRange(candidates.Concat(Saved(i).Where(c => !c.Name.StartsWith("사전")))
+        if (!termsOnly) options.AddRange(candidates.Concat(Saved(i).Where(c => !c.Name.StartsWith("사전") && c.Name is not ("최초 번역" or "자동 검수본")))
             .Where(c => c.Text == Current[i].Text || CanChoose(i, c.Text)));
         if (Suggestion(i) is { } suggestion) options.Add(suggestion);
         if (options.Count < 2) return new(null, "추가 후보 없음");
@@ -88,13 +90,15 @@ internal sealed partial class ReviewDraft
             int score = ((flags & unsafeIssues) == 0 ? 0 : -100)
                 - (flags.HasFlag(ReviewIssue.Length) ? 20 : 0) - (flags.HasFlag(ReviewIssue.Tone) ? 10 : 0)
                 + (preferred ? 15 : 0) + (agreed >= 2 ? 6 : 0);
+            int personal = Profile?.Score(Source[i].Text, c.Text, keep ? Label : c.Name) ?? 0;
+            score += personal;
             if (termsOnly && !keep) score += 30;
             if (score == best && verdict.Choice != null && VoteKey(verdict.Choice.Text) != VoteKey(c.Text)) tied = true;
             if (score <= best) continue;
             best = score;
             tied = false;
             string why = preferred ? "개인 사전 일치" : agreed >= 2 ? $"{agreed}개 모델 일치" :
-                "확인 항목 감소";
+                personal > 0 ? "선호 말투·선택 기록" : "확인 항목 감소";
             verdict = keep ? new(null, "기존 번역 유지") : new(c, why);
         }
         return tied ? new(null, "후보가 비슷해 기존 번역 유지") : verdict;

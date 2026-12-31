@@ -27,7 +27,8 @@ internal sealed partial class TranslationCompare
             $"바꾼 줄  {Draft.Count:N0}", "현재 구간",
             ..SubtitleChecks.Reasons.Select(r => $"{r.Name}  {issues.Count(f => (f & r.Flag) != 0):N0}"),
             $"사전 일치  {Enumerable.Range(0, issues.Length).Count(Draft.Matched):N0}",
-            $"자동 선택  {Draft.AutoCount:N0}"];
+            $"자동 선택  {Draft.AutoCount:N0}", $"미확인  {pendingRows.Count(i => !Draft.Confirmed(i)):N0}",
+            $"직접 표시  {pinned.Count:N0}"];
     }
 
     void UpdateFilterLabels()
@@ -59,6 +60,7 @@ internal sealed partial class TranslationCompare
     {
         if (Busy) return;
         page = Math.Clamp(page + delta, 0, Math.Max(0, scope.Length - 1) / PageSize);
+        if (VisibleRows.FirstOrDefault(-1) is var line && line >= 0) lastLine = line;
         RenderRows();
         scroll.ScrollToTop();
         Buttons();
@@ -83,7 +85,7 @@ internal sealed partial class TranslationCompare
         int count = editable ? scope.Count(Targets.Contains) : scope.Length;
         compare.IsEnabled = count > 0 && columns.Count > 0;
         UpdateReviewTools(count);
-        save.IsEnabled = !Busy && Draft is { Count: > 0 };
+        save.IsEnabled = !Busy && Draft is { Count: > 0 } or { Reviewed: > 0 };
         if (editable)
         {
             int pages = Math.Max(1, (scope.Length + PageSize - 1) / PageSize);
@@ -94,10 +96,13 @@ internal sealed partial class TranslationCompare
             clearRows.IsEnabled = count > 0;
             summary.Text = $"범위 {scope.Length:N0}줄 중 {count:N0}줄 체크";
             changed.Text = $"전체 변경 {Draft!.Count:N0}줄";
+            if (!stale)
+                progressText.Text = $"확인 {Draft.Reviewed:N0} / {original.Length:N0}줄  ·  미확인 {pendingRows.Count(i => !Draft.Confirmed(i)):N0}줄  ·  자동 저장";
             changed.ToolTip = "다른 페이지와 범위에서 고른 번역도 모두 새 자막에 저장됩니다.";
             compare.Content = count > 0 ? $"{count:N0}줄 재번역" : "선택 재번역";
             compare.ToolTip = "현재 검수 범위에서 체크한 줄만 번역합니다. 같은 조건으로 완료한 결과는 다시 씁니다.";
-            save.ToolTip = $"총 {original.Length:N0}줄 중 고른 {Draft.Count:N0}줄만 바꿔 새 자막으로 저장합니다.   Ctrl+S";
+            save.Content = Draft.Count == 0 && Draft.Reviewed > 0 ? "확인 결과 저장" : "새 자막 저장 및 적용";
+            save.ToolTip = Draft.Count == 0 ? "기존 자막 그대로 확인한 줄을 기록합니다.   Ctrl+S" : $"총 {original.Length:N0}줄 중 고른 {Draft.Count:N0}줄만 바꿔 새 자막으로 저장합니다.   Ctrl+S";
             compare.Background = Paint(save.IsEnabled ? Deep : Green);
             compare.Foreground = Paint(save.IsEnabled ? Green : "#09251F");
             save.Background = Paint(save.IsEnabled ? Green : Deep);
@@ -105,17 +110,19 @@ internal sealed partial class TranslationCompare
         }
         foreach (var (mode, column) in columns)
         {
-            column.Select.ShowIf((!editable || Filter!.SelectedIndex == Range) && !Busy && Results.ContainsKey(mode));
+            column.Select.ShowIf(!Blind && (!editable || Filter!.SelectedIndex == Range) && !Busy && Results.ContainsKey(mode));
             bool current = mode == db.Settings.Translation && (!CaptionModels.Surround(mode) ||
                 db.Settings.ContextRadius == Context.SelectedIndex);
             column.Select.Content = current ? "기본 모델 ✓" : "기본으로 지정";
             column.Select.IsEnabled = !current;
         }
+        if (!Busy) SaveDraft();
     }
 
     void Preview(bool resetPage = false)
     {
         if (Busy || changingFilter) return;
+        MaskScreen();
         Results.Clear();
         columns.Clear();
         rows.Children.Clear();
@@ -152,12 +159,14 @@ internal sealed partial class TranslationCompare
                 Changed => Draft!.Picked(i) != null,
                 _ when filter == TermsFilter => Draft!.Matched(i),
                 _ when filter == AutoFilter => Draft!.AutoReason(i) != null,
+                _ when filter == PendingFilter => pendingRows.Contains(i) && !Draft!.Confirmed(i),
+                _ when filter == MarkFilter => pinned.Contains(i),
                 _ => (Draft!.Issues[i] & SubtitleChecks.Reasons[filter - FirstReason].Flag) != 0
             }).ToArray();
         }
         page = Math.Min(page, Math.Max(0, scope.Length - 1) / PageSize);
-        foreach (var (mode, choice) in Choices)
-            if (choice.IsChecked == true && choice.IsEnabled) columns.Add(mode, LoadColumn(mode));
+        foreach (var mode in displayOrder)
+            if (Choices[mode].IsChecked == true && Choices[mode].IsEnabled) columns.Add(mode, LoadColumn(mode));
         if (Draft == null)
             summary.Text = $"{scope[0] + 1:N0}–{scope[^1] + 1:N0}줄   ·   {original[scope[0]].StartLabel}  →  {original[scope[^1]].EndLabel}     /     모델 {columns.Count}개";
         if (columns.Count == 0) SetStatus("비교할 모델을 선택하세요. 자막 모델 관리에서 파일을 연결할 수 있습니다.", true);
@@ -174,7 +183,7 @@ internal sealed partial class TranslationCompare
         if (Draft != null) headings.Put(Heading("기존 번역", "클릭하면 원래대로"), col++);
         foreach (var (mode, column) in columns)
         {
-            var top = headings.Put(Heading(CaptionModels.Name(mode), "", Green), col++);
+            var top = headings.Put(Heading(VisibleName(mode), "", Green), col++);
             column.Info = (TextBlock)top.Children[1];
             column.Select = top.Put(Btn("", () => Use(mode), "active", null, 29).Space(0, 8));
             column.Select.HorizontalAlignment = HorizontalAlignment.Left;
@@ -219,6 +228,7 @@ internal sealed partial class TranslationCompare
             {
                 if (tick.IsChecked == true) Targets.Add(i);
                 else Targets.Remove(i);
+                lastLine = i;
                 Buttons();
             };
         }
@@ -230,6 +240,10 @@ internal sealed partial class TranslationCompare
         if (Draft != null)
         {
             var flags = Draft.Issues[i];
+            if (pinned.Contains(i)) source.Put(Txt("직접 표시", 12.5, Green, true).Space(0, 4));
+            if (rowNotes.TryGetValue(i, out var note)) source.Put(Txt(note, 12, Amber, true, true).Space(0, 4));
+            if (!Blind && Draft.Profile?.Recommend(TranslationProfile.Group(cue.Text)) is { } fav)
+                source.Put(Txt("선호 모델  " + CaptionModels.Name(fav), 12, Green, true, true).Space(0, 5));
             var hints = source.Put(new WrapPanel().Space(0, 5));
             if (flags != 0) hints.Put(Txt(SubtitleChecks.Describe(flags), 12.5, Amber, true, true)
                 .Hint(SubtitleChecks.Describe(flags, true)).Space(0, 2, 9, 2));
@@ -237,6 +251,32 @@ internal sealed partial class TranslationCompare
                 .Hint($"{i + 1}번 줄 앞뒤 대사 보기"));
             nearby.Padding = new(6, 1, 6, 1);
             nearby.FontSize = 11.5;
+            if (Owner is Viewer)
+            {
+                var scene = hints.Put(Btn("장면 듣기", () => Listen(i), "active", null, 23).Space(4).Hint("3초 전부터 재생 · 반복 · 원문과 번역"));
+                scene.Padding = new(6, 1, 6, 1);
+                scene.FontSize = 11.5;
+            }
+            var edit = hints.Put(Btn("직접 수정", () =>
+            {
+                var window = new Sheet(this, "번역 직접 수정", 520);
+                window.Body.Put(Txt(cue.Text, 15, Soft, true, true));
+                var text = window.Body.Put(Input(Draft.Final(i).ReplaceLineEndings(" ")).Space(0, 12));
+                text.MaxLength = 600;
+                window.Option("취소");
+                window.Option("이 표현 선택", () =>
+                {
+                    if (Draft.CanChoose(i, text.Text.Trim()) || text.Text.Trim() == Draft.Current[i].Text) window.Finish();
+                    else window.Warn("한국어 표현을 입력하세요.");
+                }, true);
+                if (window.ShowForm()) Choose(i, text.Text.Trim() == Draft.Current[i].Text ? null : new("직접 수정", text.Text.Trim()));
+            }, "chip", null, 23).Space(4));
+            edit.Padding = new(6, 1, 6, 1);
+            edit.FontSize = 11.5;
+            var keep = hints.Put(Btn(Draft.Confirmed(i) ? "확인됨" : "확인", () => Choose(i, Draft.Picked(i)), "chip", null, 23).Space(4));
+            keep.Padding = new(6, 1, 6, 1);
+            keep.FontSize = 11.5;
+            keep.IsEnabled = !Draft.Confirmed(i);
             var current = row.Put(Col().Space(3, 5, 3, 5), c++);
             current.Put(Offer(i, Draft.Current[i].Text, null));
             foreach (var item in Draft.Saved(i))
@@ -244,7 +284,7 @@ internal sealed partial class TranslationCompare
             if (Draft.Suggestion(i) is { } suggestion && !Draft.Saved(i).Contains(suggestion))
                 current.Put(Offer(i, suggestion.Text, suggestion.Name));
             if (Draft.AutoReason(i) is { } reason)
-                source.Put(Txt("자동 선택   ·   " + reason, 12, Green, true, true).Space(0, 5));
+                source.Put(Txt("자동 선택   ·   " + Mask(reason), 12, Green, true, true).Space(0, 5));
             var pick = Draft.Picked(i);
             if (pick != null && pick != Draft.Suggestion(i) && !Draft.Saved(i).Contains(pick) &&
                 !columns.Any(kv => CaptionModels.Name(kv.Key) == pick.Name && kv.Value.Values.GetValueOrDefault(i)?.Text == pick.Text))
@@ -267,11 +307,32 @@ internal sealed partial class TranslationCompare
             {
                 string pending = column.Error != null && (Draft == null || Targets.Contains(i)) ? "번역 실패" : "—";
                 var cell = row.Put(Txt(pending, 13, pending == "—" ? Dim : Amber).Space(10, 8, 10, 8), c);
-                cell.ToolTip = column.Error;
+                cell.ToolTip = column.Error == null ? null : Mask(column.Error);
             }
             c++;
         }
         return row;
+    }
+
+    int[] Concerns()
+    {
+        IEnumerable<int> review = Filter!.SelectedIndex == MarkFilter ? pinned : Filter.SelectedIndex == PendingFilter
+            ? pendingRows : pendingRows.Concat(Enumerable.Range(0, original.Length).Where(i => Draft!.Issues[i] != 0));
+        return [.. review.Distinct().Where(i => !Draft!.Confirmed(i)).Order()];
+    }
+
+    void NextConcern()
+    {
+        if (Busy || Draft == null) return;
+        var pending = Concerns();
+        if (pending.Length == 0) { SetStatus("남은 의심 대사가 없습니다."); return; }
+        lastLine = pending.FirstOrDefault(i => i > lastLine, pending[0]);
+        pendingRows.UnionWith(pending);
+        Filter!.SelectedIndex = PendingFilter;
+        page = Array.IndexOf(pending, lastLine) / PageSize;
+        Preview();
+        int index = Array.IndexOf(VisibleRows, lastLine);
+        if (index >= 0) ((Border)rows.Children[index]).BringIntoView();
     }
 
     void Nearby(int selected)
@@ -300,6 +361,7 @@ internal sealed partial class TranslationCompare
             CaptionModels.Name(kv.Key) == name && kv.Value.Values.GetValueOrDefault(i)?.Text == text));
         string label = selected ? (choice == null ? "유지" : savedChoice ? "✓ " + name : "✓ 선택함") :
             choice == null ? "되돌리기" : same ? "기존과 동일" : !canPick ? "원문 남음" : savedChoice ? name! : "이 번역 선택";
+        label = Mask(label);
         var body = Col(Txt(label, 12, selected && choice != null ? Green : !same && !canPick ? Amber : Dim, true));
         body.Put(Txt(text, 14, canPick || same ? White : Amber, false, true).Space(0, 4)).LineHeight = 21;
         var button = Btn(body, () => { if (canPick && !selected) Choose(i, choice); }, "ghost", null, double.NaN);
@@ -311,23 +373,27 @@ internal sealed partial class TranslationCompare
         button.BorderBrush = Paint(selected && choice != null ? Green : choice != null && canPick ? Line : "Transparent");
         button.Focusable = canPick && !selected;
         if (!button.Focusable) button.Cursor = System.Windows.Input.Cursors.Arrow;
-        button.Hint($"{i + 1}번 줄 · {name ?? "기존 번역"} · {label}\n{text}");
+        button.Hint($"{i + 1}번 줄 · {Mask(name ?? "기존 번역")} · {label}\n{text}");
         return button;
     }
 
     internal void Choose(int i, ReviewDraft.Choice? choice)
     {
         if (Busy || Draft == null) return;
-        Draft.Choose(i, choice);
+        lastLine = i;
+        var models = columns.Where(c => c.Value.Values.ContainsKey(i)).Select(c => c.Key).ToList();
+        models.AddRange(Draft.Saved(i).Select(c => TranslationProfile.Model(c.Name)).OfType<TranslationMode>());
+        if (TranslationProfile.Model(Draft.Label) is { } primary) models.Add(primary);
+        Draft.Manual(i, choice, [.. models.Distinct()]);
         UpdateFilterLabels();
-        if (Filter!.SelectedIndex == Changed && Draft.Picked(i) == null || Filter.SelectedIndex == AutoFilter) Preview();
+        if (Filter!.SelectedIndex == Changed && Draft.Picked(i) == null || Filter.SelectedIndex == AutoFilter || Filter.SelectedIndex == PendingFilter) Preview();
         else
         {
             int index = Array.IndexOf(VisibleRows, i);
             if (index >= 0) ((Border)rows.Children[index]).Child = RenderRow(i);
             Buttons();
         }
-        SetStatus(Draft.Count == 0 ? "기존 번역으로 되돌렸습니다." :
+        SetStatus(Draft.Count == 0 ? $"기존 번역을 확인했습니다. 총 {Draft.Reviewed:N0}줄" :
             $"전체 {original.Length:N0}줄 중 {Draft.Count:N0}줄 변경  ·  고르지 않은 줄은 기존 번역을 유지합니다.");
     }
 }

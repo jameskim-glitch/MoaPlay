@@ -450,6 +450,8 @@ public sealed partial class Library : IDisposable
         CREATE TABLE IF NOT EXISTS caption_copies (name TEXT PRIMARY KEY COLLATE NOCASE, digest TEXT NOT NULL);
         """);
         InitTranslationJournal();
+        InitSpeechJournal();
+        InitWorkspace();
         using var cmd = db.CreateCommand();
         cmd.CommandText = "SELECT doc FROM preferences WHERE k='main'";
         if (cmd.ExecuteScalar() is string pref)
@@ -620,7 +622,7 @@ public sealed partial class Library : IDisposable
     }
     public void Remove(Movie v)
     {
-        Run("DELETE FROM items WHERE k=$k", ("$k", v.Key));
+        Run("DELETE FROM items WHERE k=$k; DELETE FROM workspace_data WHERE movie=$k", ("$k", v.Key));
         Items.Remove(v);
         byKey.Remove(v.Key);
         ActorsIndex.Invalidate();
@@ -641,6 +643,8 @@ public sealed partial class Library : IDisposable
         cmd.ExecuteNonQuery();
         foreach (var movie in data.Movies)
             Save(movie, tx);
+        cmd.CommandText = "DELETE FROM workspace_data WHERE movie<>'' AND movie NOT IN (SELECT k FROM items)";
+        cmd.ExecuteNonQuery();
         tx.Commit();
         CoverCache.Clear();
         Items.Clear();
