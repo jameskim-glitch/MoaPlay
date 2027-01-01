@@ -14,6 +14,7 @@ internal sealed partial class WorkDialog
         if (trial && info != null)
         {
             record = item.Copy();
+            if (info.JacketOnly && record.Online?.ProductId != info.ProductId) record.DropInfo();
             record.SetInfo(info, true);
         }
         var groups = record.LinkedTags();
@@ -45,7 +46,7 @@ internal sealed partial class WorkDialog
                 row.Put(chip.Space(0, 0, 6, 6));
             }
         }
-        bool showOnline = info != null && (info.Genres.Length > 0 || home.Db.Settings.GenreTags);
+        bool showOnline = info != null && !info.JacketOnly && (info.Genres.Length > 0 || home.Db.Settings.GenreTags);
         if (showOnline)
         {
             var header = view.Put(GridOf("a a * a a"));

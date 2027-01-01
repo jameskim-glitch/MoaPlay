@@ -41,7 +41,8 @@ public static partial class UiAudit
         var settings = View("설정 및 백업")!;
         int beforeNotes = server.Requests;
         var notes = ReleaseNotes.Read(ReleaseNotes.Current);
-        Check(notes.Length == 5 && RemovalBatch.Titles.All(title => notes.Any(n => n.Text.Contains(title))) && notes.Any(n => n.Text.Contains("백업")), "all three modes and backup in installed notes");
+        Check(notes.Length == 5 && new[] { "FHD", "재출시판", "공식 표지만 받음", "미조회·실패·표지만 다시 찾기", "정보 붙여넣기" }
+            .All(title => notes.Any(n => n.Text.Contains(title))), "identifier recovery and local fill in installed notes");
         Schedule(() => Press(Children<Button>(settings).Single(b => b.Content?.ToString() == "현재 버전 변경 내역")));
         await Until(() => View($"{UpdateFeed.Installed} 변경 내역") is { } v && notes.All(n => Has(v, n.Text)), "installed notes available offline");
         View($"{UpdateFeed.Installed} 변경 내역")!.Close();
@@ -50,7 +51,7 @@ public static partial class UiAudit
         Schedule(() => shell.OpenUpdates(settings, feed, root));
         await Until(() => View("앱 업데이트") is { } w && Has(w, "최신 버전을"), "already up to date");
         var dialog = View("앱 업데이트")!;
-        Check(Has(dialog, "일괄 삭제") && !Has(dialog, "재생 목록 정렬 개선"), "installed notes match the running build");
+        Check(Has(dialog, notes[0].Text) && !Has(dialog, "재생 목록 정렬 개선"), "installed notes match the running build");
         Snap(dialog, "app-update");
         var auto = Children<CheckBox>(dialog).Single();
         auto.IsChecked = false;
@@ -59,7 +60,7 @@ public static partial class UiAudit
         server.Offline = true;
         Press(Command(dialog, "다시 확인"));
         await Until(() => Has(dialog, "연결할 수 없습니다"), "manual offline error");
-        Check(Has(dialog, "휴지통"), "current notes stay visible after failed check");
+        Check(Has(dialog, notes[1].Text), "current notes stay visible after failed check");
         server.Offline = false;
         server.Version = future;
         File.WriteAllText(Path.Combine(root, "MoaPlay.exe"), "old executable");

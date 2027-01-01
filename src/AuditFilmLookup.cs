@@ -106,6 +106,19 @@ public static partial class UiAudit
         Check(ById(FilmId(15)).Title == "催眠術の歴史" && FilmRoster.Filter(data, FilmScope.Missing, FilmOrder.Oldest, "催眠").Length == 1, "mask rules apply to filmography and search");
         Check(FilmRoster.Filter(data, FilmScope.Owned, FilmOrder.Newest, "ＭＯＡ－０１７").Length == 1 && FilmRoster.Filter(data, FilmScope.Missing, FilmOrder.Oldest, "SONE-458").Length == 1, "full-width code and normalized search");
         Check(before == JsonSerializer.Serialize(library), "matching never edits the user's file records");
+        var revisionFile = FileNamed("START-067FHD");
+        var edition = ExampleListing(6) with { Id = "1start00067re01" };
+        FilmRow[] CompareEditions(params FilmEntry[] entries) => FilmRoster.Join(test with { Rows = entries },
+            FilmOwnership.Index([revisionFile], default), cache, db.Words, db.Settings.GenreNames, new Dictionary<string, FilmText>(), default);
+        var justOne = CompareEditions(edition).Single();
+        Check(justOne.Owned && justOne.Code == "START-067", "unambiguous reissue matches a base code");
+        var another = edition with { Id = "1start00067re02" };
+        Check(CompareEditions(edition, another).All(v => v.Ambiguous && !v.Owned), "several reissues require review");
+        revisionFile.Online = new WorkInfo { ProductId = "1start00067", SourceCode = "START-067", ImageKey = new string('a', 64) };
+        Check(CompareEditions(edition).Single().Owned, "a jacket by itself does not pin a different edition");
+        revisionFile.Online = edition.AsWork();
+        Check(!CompareEditions(another).Single().Owned && CompareEditions(edition, another).Count(v => v.Owned) == 1,
+            "a linked product remains exact even with more revisions");
         var words = new Wording(new Dictionary<string, string> { { "列●旅", "列車旅" } });
         var f = ExampleListing(0) with
         {

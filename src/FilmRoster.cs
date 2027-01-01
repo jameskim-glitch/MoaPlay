@@ -8,7 +8,7 @@ internal static partial class ProductIds
     internal static string DisplayCode(string cid)
     {
         // Use a short label only when the forward rules map it to this exact store ID.
-        var m = ListingCode.Match(cid);
+        var m = ListingCode.Match(BaseRelease(cid));
         if (m.Success)
         {
             string maker = m.Groups[1].Value;
@@ -45,7 +45,12 @@ internal sealed record FilmOwnership(string[] Ids, FilmMatch Match)
             if (m.Online is { } info)
             {
                 if (ProductIds.ValidId(info.ProductId))
-                    found.Add(new([info.ProductId.ToLowerInvariant()], new(m, true)));
+                {
+                    // A jacket alone identifies the base number, not a particular reissue.
+                    var source = info.JacketOnly ? ProductIds.For(m) : null;
+                    bool linked = source == null || source.ExactCid != "" || !ProductIds.Matches(source, info.ProductId);
+                    found.Add(new([info.ProductId.ToLowerInvariant()], new(m, linked)));
+                }
                 continue;
             }
             // Do not use similar titles, actor names, play counts or character substrings as proof of ownership.
@@ -167,12 +172,17 @@ internal static class FilmRoster
     {
         var groups = view.Rows.GroupBy(x => x.Id, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
+        var editions = groups.Keys.Where(id => ProductIds.BaseRelease(id) != id)
+            .ToLookup(ProductIds.BaseRelease, StringComparer.Ordinal);
         var links = new Dictionary<string, List<FilmMatch>>(StringComparer.Ordinal);
         var possible = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in library)
         {
             ct.ThrowIfCancellationRequested();
             var ids = file.Ids.Where(groups.ContainsKey).Distinct().ToArray();
+            if (!file.Match.Linked && ids.Length == 0)
+                ids = file.Ids.SelectMany(id => editions[id]).Where(id =>
+                    ProductIds.For(file.Match.Movie) is { } code && ProductIds.Matches(code, id)).Distinct().ToArray();
             if (ids.Length == 1)
             {
                 if (!links.TryGetValue(ids[0], out var list))

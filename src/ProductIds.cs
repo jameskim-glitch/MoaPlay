@@ -31,7 +31,10 @@ internal static partial class ProductIds
     const RegexOptions Flags = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
     static readonly Regex Separated = new(@"(?<![A-Za-z0-9])(?<maker>[A-Za-z][A-Za-z0-9]{1,12}?)\s*-\s*(?<digits>[0-9]{2,8})(?<tail>[A-Za-z]?)(?![A-Za-z0-9])", Flags);
     static readonly Regex Compact = new(@"(?<![A-Za-z0-9])(?<maker>[A-Za-z]{2,12})[\s._]*(?<digits>[0-9]{2,8})(?<tail>[A-Za-z]?)(?![A-Za-z0-9])", Flags);
-    static readonly Regex StoreFile = new(@"(?<![A-Za-z0-9])(?<cid>(?:h_[0-9]{2,5}|[0-9]{1,5})[a-z]{2,12}[0-9]{1,8}[a-z]{0,2})(?![A-Za-z0-9])", Flags);
+    static readonly Regex StoreFile = new(@"(?<![A-Za-z0-9])(?<cid>(?:h_[0-9]{2,5}|[0-9]{1,5})[a-z]{2,12}[0-9]{1,8}(?:re[0-9]{2}|[a-z]{0,2}))(?![A-Za-z0-9])", Flags);
+    static readonly Regex JoinedQuality = new(@"(?<![A-Za-z0-9])(?<label>[A-Za-z]{2,12})[-._ ]*[0-9]{2,5}?[A-Za-z]??(?=(?<quality>FHD|UHD|HD|SD|HDR(?:10)?|1080p|720p|2160p)(?![A-Za-z0-9]))", Flags | RegexOptions.ExplicitCapture);
+    static readonly Regex Reissue = new(@"(?<=[0-9])re(?!00)[0-9]{2}\z", Flags);
+    internal static string BaseRelease(string id) => Reissue.Replace(id, "");
     static readonly Regex StoreId = new(@"\A(?:h_[0-9]{2,5}|[0-9]{1,5})?[a-z][a-z0-9_]{0,16}[0-9]{1,8}[a-z]{0,2}\z", Flags);
     static readonly Regex StoreLink = new(@"(?:[?&/](?:cid|id)=)([a-z0-9_]{3,32})(?=[&/#?]|\z)", Flags);
     static string Normalize(string raw) => Regex.Replace(raw.Normalize(NormalizationForm.FormKC), @"[‐‑‒–—―−]", "-").Trim();
@@ -79,6 +82,10 @@ internal static partial class ProductIds
             return Id(s[4..]);
         if (s.Length > 42)
             return null;
+        var joined = JoinedQuality.Match(s);
+        if (joined.Success && joined.Index == 0 && joined.Length + joined.Groups["quality"].Length == s.Length &&
+            Known(joined.Groups["label"].Value.ToLowerInvariant()))
+            s = joined.Value;
         foreach (var r in new[] { StoreFile, Separated, Compact })
         {
             var m = r.Match(s);
@@ -92,6 +99,8 @@ internal static partial class ProductIds
         if (string.IsNullOrEmpty(text))
             return (null, false);
         string s = Normalize(text.Length <= 800 ? text : text[..800]);
+        // Strip a joined resolution only after a known code. A real one-letter suffix stays part of the code.
+        s = JoinedQuality.Replace(s, match => Known(match.Groups["label"].Value.ToLowerInvariant()) ? match.Value + " " : match.Value);
         if (Regex.IsMatch(s, @"(?i)(?<![a-z0-9])FC2[-_. ]*(?:PPV[-_. ]*)?\d{5,9}"))
             return (null, false);
         var found = new List<ProductNumber>();
@@ -109,7 +118,7 @@ internal static partial class ProductIds
                     continue;
                 if (r == Compact && m.Value.Contains(' ') && !Known(number.Maker))
                     continue;
-                if (found.Any(x => x.Key == number.Key || x.ExactCid != "" && number.Candidates.Contains(x.ExactCid)))
+                if (found.Any(x => x.Key == number.Key || x.ExactCid != "" && Matches(number, x.ExactCid)))
                     continue;
                 found.Add(number);
             }
@@ -168,6 +177,18 @@ internal static partial class ProductIds
     {
         if (!ValidId(id))
             return false;
-        return code.Candidates.Contains(id!, StringComparer.OrdinalIgnoreCase);
+        if (code.ExactCid != "")
+            return code.ExactCid.Equals(id, StringComparison.OrdinalIgnoreCase);
+        var ids = code.Candidates;
+        return ids.Contains(id!, StringComparer.OrdinalIgnoreCase) ||
+            code.Auto && ids.Contains(BaseRelease(id!), StringComparer.OrdinalIgnoreCase);
+    }
+
+    // Older players validate their own candidate lists when opening a database.
+    // Pin the wire ID for previously unknown mappings, keeping the human code on the movie.
+    internal static string ArchiveCode(ProductNumber code, string id)
+    {
+        return code.ExactCid != "" || code.Maker is "mdbk" or "aoz" or "rix" || BaseRelease(id) != id
+            ? "cid=" + id : code.Text;
     }
 }

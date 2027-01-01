@@ -14,6 +14,7 @@ public static partial class UiAudit
         public int Count;
         public int Photos;
         public int ImageRequests;
+        public string LastImage = "";
         public int LabelOnly;
         public string Kind = "ok";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken token)
@@ -25,6 +26,11 @@ public static partial class UiAudit
                     Photos++;
                 if (!Artwork.Allowed(r.RequestUri!))
                     throw new Exception("non DMM image request");
+                LastImage = r.RequestUri.AbsolutePath;
+                if (Kind == "dvd" && LastImage.StartsWith("/digital/"))
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                if (Kind == "jacket_redirect")
+                    return new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("https://pics.dmm.co.jp/digital/video/moa00178/moa00178pl.jpg") } };
                 if (Kind == "bad_redirect")
                     return new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("https://example.invalid/test.jpg") } };
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(r.RequestUri.AbsolutePath.Contains("/actjpgs/") ? portrait : artwork) };
@@ -50,8 +56,12 @@ public static partial class UiAudit
             await Task.Delay(55, token);
             if (Kind == "limit")
                 return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
-            if (Kind == "missing" || Kind == "fallback" && !fallback)
+            bool revision = Kind is "revision" or "several" or "original";
+            if (Kind is "missing" or "dvd" or "jacket_redirect" || Kind == "fallback" && !fallback ||
+                revision && !fallback && !labelOnly && !cid.EndsWith("re01") && !cid.EndsWith("re02"))
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"data\":{\"p0\":null}}") };
+            if (revision && fallback)
+                cid += "re01";
             if (Kind == "wrong")
                 cid = "none00510";
             var info = new
@@ -97,6 +107,12 @@ public static partial class UiAudit
                 id = "moa00178",
                 title = "関係ない作品"
             };
+            object[] list = Kind switch
+            {
+                "several" => [unrelated, info, new { id = cid[..^2] + "02", title = "다른 판본" }],
+                "original" => [unrelated, info, new { id = ProductIds.BaseRelease(cid), title = "기본판" }],
+                _ => [unrelated, info]
+            };
             var result = fallback ? JsonSerializer.Serialize(new
             {
                 data = new
@@ -105,7 +121,7 @@ public static partial class UiAudit
                     {
                         result = new
                         {
-                            contents = new object[] { unrelated, info }
+                            contents = list
                         }
                     }
                 }

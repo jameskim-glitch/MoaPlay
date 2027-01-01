@@ -295,6 +295,10 @@ public sealed partial class Library
                     Expect(row, SavedNames.Read(item));
                     revert = Decode<SavedNames>(row.Old).Put;
                     break;
+                case "catalog-fill":
+                    Expect(row, FilledFields.Read(item));
+                    revert = Decode<FilledFields>(row.Old).Put;
+                    break;
                 case "info":
                     Expect(row, SavedCatalog.Read(item));
                     revert = Decode<SavedCatalog>(row.Old).Put;
@@ -304,7 +308,7 @@ public sealed partial class Library
             revert(copy);
             copy.CheckTags();
             Save(copy, tx);
-            actions.Add(() => { if (row.Kind == "info") item.InvalidateCover(); revert(item); });
+            actions.Add(() => { if (row.Kind is "info" or "catalog-fill") item.InvalidateCover(); revert(item); });
         }
         using var cmd = db.CreateCommand();
         cmd.Transaction = tx;

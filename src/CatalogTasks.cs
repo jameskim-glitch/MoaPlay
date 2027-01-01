@@ -149,7 +149,7 @@ internal sealed class CatalogTasks(Library db, IProductSource source)
         {
             if (!job.GenreOnly)
             {
-                m.SetInfo(data, false);
+                m.SetInfo(data, false, job.Number.Text);
                 return;
             }
             if (m.Online is not { } current || current.ProductId != data.ProductId)
@@ -309,6 +309,12 @@ internal sealed class CatalogTasks(Library db, IProductSource source)
                                 Skipped++;
                                 continue;
                             }
+                            if (record.JacketOnly && movie.Online != null && movie.Online.ProductId != record.ProductId)
+                            {
+                                Skipped++;
+                                Problem(job.Number.Text, "다른 상품의 표지 대신 기존 정보를 유지했습니다.");
+                                continue;
+                            }
                             Apply(movie, job, record);
                             assigned[movie.Key] = movie.Online!;
                             Updated++;
@@ -446,6 +452,12 @@ internal sealed class CatalogTasks(Library db, IProductSource source)
     }
     void CheckComplete(Job job, WorkInfo v)
     {
+        if (!job.GenreOnly && v.JacketOnly)
+        {
+            Partial += job.Files.Length;
+            Problem(job.Number.Text, "공식 표지만 확인됨 · 공개 작품 정보 없음");
+            return;
+        }
         List<string> missing = [];
         if (job.Genres && v.Genres.Length == 0)
             missing.Add("장르");

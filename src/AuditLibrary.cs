@@ -67,6 +67,7 @@ public static partial class UiAudit
             shell.Show();
             await Task.Delay(450);
             db.Settings.LocalizeCatalog = false;
+            await RecoveryChecks(shell, api, http, demo);
             string a = FileFor("SONE-458-A"), b = FileFor("SONE-458-B"), normal = FileFor("IMG_20250608"), ambiguous = FileFor("ADN-414 SONE-458");
             File.WriteAllText(Path.ChangeExtension(a, "nfo"), "<movie><title>내 영상 제목</title><plot>기존 소개 유지</plot><actor><name>모리 하나</name></actor><actor><name>이지안</name></actor><tag>여행</tag></movie>");
             MakeCover(Path.ChangeExtension(a, "jpg"), 1);

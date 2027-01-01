@@ -49,7 +49,7 @@ public sealed partial class Movie
     }
     [JsonIgnore] public string[] TagNames => LinkedTags().Select(g => g.Name).ToArray();
     [JsonIgnore] public IEnumerable<string> AllTagNames => LinkedTags().SelectMany(g => g.Aliases);
-    [JsonIgnore] public bool NeedsGenres => Online != null && (Online.Genres.Length == 0 || Online.Genres.Any(g => g.Waiting(GenreNames)));
+    [JsonIgnore] public bool NeedsGenres => Online != null && !Online.JacketOnly && (Online.Genres.Length == 0 || Online.Genres.Any(g => g.Waiting(GenreNames)));
     internal IEnumerable<string> TagAliases(string name) => LinkedTags().FirstOrDefault(x => GenreTerms.Key(x.Name) == GenreTerms.Key(name))?.Aliases ?? [];
     internal bool HasTag(string name) => LinkedTags().Any(x => GenreTerms.Key(x.Name) == GenreTerms.Key(name));
     internal IEnumerable<TagGroup> GenreGroups() => LinkedTags().Where(x => x.Genres.Count != 0);

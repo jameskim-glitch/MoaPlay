@@ -21,7 +21,7 @@ public partial class Shell : FrameWindow
     readonly Dictionary<string, Button> indexBtns = [];
     internal readonly TextBox QueryBox = Input("", 42), ActorBox = Input(), TagBox = Input(), MinBox = Input(), MaxBox = Input();
     internal readonly ComboBox RatingBox = Combo(["모든 별점", "1점 이상", "2점 이상", "3점 이상", "4점 이상", "5점"]);
-    internal readonly ComboBox WorkBox = Combo(["작품 정보 전체", "FANZA 저장됨", "FANZA 미조회", "조회 실패", "받은 표지 없음", "받은 배우 없음", "받은 소개 없음", "품번 입력 필요", "장르 태그 보완 필요", "● 가림말 포함", "● 확인 필요"], 0, 158);
+    internal readonly ComboBox WorkBox = Combo(["작품 정보 전체", "FANZA 저장됨", "FANZA 미조회", "조회 실패", "받은 표지 없음", "받은 배우 없음", "받은 소개 없음", "품번 입력 필요", "장르 태그 보완 필요", "● 가림말 포함", "● 확인 필요", "공식 표지만 받음"], 0, 158);
     readonly TextBlock heading = Head("전체 영상", 27), subtitle = Txt("", 14, Dim);
     readonly TextBlock notice = Txt("", 13, Soft), jobInfo = Txt("", 13, Green, true);
     readonly StackPanel leftStatus = Row();

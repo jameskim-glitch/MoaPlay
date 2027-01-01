@@ -83,6 +83,7 @@ public partial class Shell
         UpdateStoreButton();
         Refresh(false);
     }
+    internal static bool NeedsRecovery(Movie m) => !m.HasMatch || m.MatchNote != "" || m.Online?.JacketOnly == true;
     internal Sheet BuildStorePanel(int initialRange = 0)
     {
         var sheet = new Sheet(this, "FANZA / DMM 작품 정보", 628);
@@ -152,7 +153,7 @@ public partial class Shell
         var scope = Combo(browse == "" ? ["현재 검색 결과", "라이브러리 전체"] : ["라이브러리 전체"]);
         if (browse != "")
             scope.Hint("배우나 폴더를 먼저 선택하면 해당 영상만 조회할 수 있습니다.");
-        var kind = Combo(["미조회만", "누락된 정보 보완", "실패한 영상 다시 시도", "모두 새로 조회", "장르 태그만 보완", "가림말 다시 번역"], initialRange);
+        var kind = Combo(["미조회만", "누락된 정보 보완", "실패한 영상 다시 시도", "모두 새로 조회", "장르 태그만 보완", "가림말 다시 번역", "미조회·실패·표지만 다시 찾기"], initialRange);
         opts.Put(Field("대상", scope).Space(0, 0, 6));
         opts.Put(Field("조회 범위", kind).Space(6), 1);
         var genreHint = sheet.Body.Put(Txt("저장한 작품 중 장르가 없거나 번역이 덜 된 영상만 처리합니다. 기존 표지와 소개는 그대로 둡니다.", 12.5, Green, false, true).Space(0, 10));
@@ -186,7 +187,7 @@ public partial class Shell
             if (kind.SelectedIndex == 5 && !Sheet.Confirm(sheet, "가림말 다시 번역", $"선택한 영상 {selection.Length:N0}편 중 원문에 가림말이 있거나 한국어 번역에 ●가 있는 제목과 소개만 이 PC에서 다시 번역합니다. 성공한 항목의 자동 번역만 교체합니다. 직접 적은 내용과 원문은 유지합니다.", "다시 번역"))
                 return;
             Save();
-            jobs.Submit(selection, kind.SelectedIndex is 2 or 3, extra.IsChecked == true, Pref.LocalizeCatalog, genreOnly: kind.SelectedIndex == 4, repair: kind.SelectedIndex == 5);
+            jobs.Submit(selection, kind.SelectedIndex is 2 or 3 or 6, extra.IsChecked == true, Pref.LocalizeCatalog, genreOnly: kind.SelectedIndex == 4, repair: kind.SelectedIndex == 5);
             sheet.Finish();
         }, true);
         void Choices()
@@ -196,7 +197,9 @@ public partial class Shell
             bool only = kind.SelectedIndex == 4 || repair;
             genreHint.Text = repair ? "원문에서 가림말을 찾았거나 한국어 번역에 ●가 남은 제목과 소개를 저장된 일본어 원문으로 다시 번역합니다. FANZA에 접속하지 않습니다." : "저장한 작품 중 장르가 없거나 번역이 덜 된 영상만 처리합니다. 기존 표지와 소개는 그대로 둡니다.";
             go.Content = repair ? "다시 번역" : "조회 시작";
-            genreHint.ShowIf(only);
+            if (kind.SelectedIndex == 6)
+                genreHint.Text = "품번이 확인된 미조회 영상, 이전 조회가 실패한 영상, 공식 표지만 받은 영상을 다시 찾습니다. 직접 쓴 정보는 유지합니다.";
+            genreHint.ShowIf(only || kind.SelectedIndex == 6);
             bool Need(Movie m) => kind.SelectedIndex switch
             {
                 0 => !m.HasMatch,
@@ -204,6 +207,7 @@ public partial class Shell
                 4 => m.NeedsGenres,
                 5 => m.CanRepair,
                 2 => m.MatchNote != "",
+                6 => NeedsRecovery(m),
                 _ => true
             };
             var options = input.Where(m => (only || identified.ContainsKey(m.Key)) && Need(m)).ToArray();

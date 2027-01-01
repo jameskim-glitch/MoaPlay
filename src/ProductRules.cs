@@ -8,6 +8,9 @@ internal static partial class ProductIds
     static readonly Dictionary<string, FormatRule[]> Special = new()
     {
         ["start"] = [new("1", "start", 5, "")],
+        ["mdbk"] = [new("h_1496", "mdbk", 5, ""), new("", "mdbk", 5, ""), new("", "mdbk", 3, "")],
+        ["aoz"] = [new("h_308", "aoz", 5, ""), new("", "aoz", 5, ""), new("", "aoz", 3, "")],
+        ["rix"] = [new("118", "rix", 5, ""), new("", "rix", 5, ""), new("", "rix", 3, "")],
         ["dandya"] = [new("1", "dandya", 5, "")],
         ["fthtd"] = [new("1", "fthtd", 5, "")],
         ["svmgm"] = [new("1", "svmgm", 5, "")],

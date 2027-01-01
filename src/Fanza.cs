@@ -14,6 +14,7 @@ internal interface IProductSource
 internal sealed class LookupProblem(string message, bool stop = false) : Exception(message)
 {
     public bool Stop { get; } = stop;
+    public WorkInfo[] Choices { get; init; } = [];
 }
 internal sealed partial class Fanza : IProductSource, IProfileSource, IFilmSource
 {
@@ -54,7 +55,7 @@ internal sealed partial class Fanza : IProductSource, IProfileSource, IFilmSourc
         }
         finally { throttle.Release(); }
     }
-    async Task<byte[]> Request(Uri url, byte[]? payload, int max, CancellationToken cancel)
+    async Task<byte[]> Request(Uri url, byte[]? payload, int max, CancellationToken cancel, bool exactImage = false)
     {
         if (payload != null)
             await Pace(cancel);
@@ -75,6 +76,8 @@ internal sealed partial class Fanza : IProductSource, IProfileSource, IFilmSourc
             var status = (int)response.StatusCode;
             if (status >= 300 && status < 400 && payload == null && response.Headers.Location is { } redirect)
             {
+                if (exactImage)
+                    throw new InvalidDataException("다른 이미지로 연결되어 표지를 건너뛰었습니다.");
                 url = new Uri(url, redirect);
                 continue;
             }
@@ -204,7 +207,7 @@ internal sealed partial class Fanza : IProductSource, IProfileSource, IFilmSourc
         var item = new WorkInfo
         {
             ProductId = id,
-            SourceCode = code.Text,
+            SourceCode = ProductIds.ArchiveCode(code, id),
             TitleJa = Text(source, "title", 500),
             PlotJa = description,
             Maker = Text(Field(source, "maker"), "name"),
@@ -257,8 +260,8 @@ internal sealed partial class Fanza : IProductSource, IProfileSource, IFilmSourc
         if (results.Count > 0)
         {
             // Never silently choose one title when two store identifiers map to unrelated works.
-            if (results.Select(r => Times.Normal(r.Info.TitleJa)).Distinct().Count() > 1)
-                throw new LookupProblem("서로 다른 작품이 함께 검색됐습니다. 정확한 상품 링크를 지정하세요.");
+            if (results.Select(r => r.Info.ProductId).Distinct().Count() > 1)
+                throw ChoiceRequired(results.Select(r => r.Info));
             return results[0];
         }
         if (Field(root, "errors").ValueKind == JsonValueKind.Array && Field(root, "errors").GetArrayLength() > 0)
@@ -270,6 +273,12 @@ internal sealed partial class Fanza : IProductSource, IProfileSource, IFilmSourc
         }
         return null;
     }
+    static LookupProblem ChoiceRequired(IEnumerable<WorkInfo> rows) =>
+        new("품번에 해당하는 상품이 여러 개입니다. 작품 정보에서 연결할 상품을 선택하세요.")
+        {
+            Choices = rows.DistinctBy(row => row.ProductId).Take(10).ToArray()
+        };
+
     // The search index can still include items that the detail resolver omits.
     // Do not trust the result order, title similarity, or a partial numeric match.
     internal async Task<(WorkInfo Info, string Image)?> Search(ProductNumber code, CancellationToken ct)
@@ -296,13 +305,18 @@ internal sealed partial class Fanza : IProductSource, IProfileSource, IFilmSourc
         var items = entries.EnumerateArray().Where(i => ProductIds.Matches(code, Text(i, "id", 40))).ToList();
         if (items.Count == 0)
             return null;
+        // A literal match outranks a revision. Never pick the first from multiple revisions.
+        var originals = items.Where(i => code.Candidates.Contains(Text(i, "id", 40), StringComparer.OrdinalIgnoreCase)).ToList();
+        if (originals.Count > 0)
+            items = originals;
+        if (items.Select(i => Text(i, "id", 40)).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
+            throw ChoiceRequired(items.Select(i => Parse(i, code).Info));
         if (items.Select(i => Times.Normal(Text(i, "title", 500))).Distinct().Count() > 1)
-            throw new LookupProblem("여러 작품의 상품 번호가 일치합니다. 상품 링크를 지정하세요.");
+            throw new LookupProblem("상품 번호가 같지만 작품 제목이 다릅니다. 상품 링크를 확인하세요.");
         return Parse(items[0], code);
     }
-    async Task<(WorkInfo Info, string Image)?> Find(ProductNumber code, bool genres, CancellationToken ct)
+    async Task<(WorkInfo Info, string Image)?> Details(ProductNumber code, string[] ids, bool genres, CancellationToken ct)
     {
-        var ids = code.Candidates;
         if (ids.Length == 0)
             return null;
         // The fallback variations are for changes to optional fields, never for access failures.
@@ -320,9 +334,25 @@ internal sealed partial class Fanza : IProductSource, IProfileSource, IFilmSourc
             }
             catch (FormatException) when (extra || labels) { }
         }
+        return null;
+    }
+    async Task<(WorkInfo Info, string Image)?> Find(ProductNumber code, bool genres, CancellationToken ct)
+    {
+        var ids = code.Candidates;
+        if (ids.Length == 0) return null;
+        var exact = await Details(code, ids, genres, ct).ConfigureAwait(false);
+        if (exact != null) return exact;
         var secondary = await Search(code, ct).ConfigureAwait(false);
-        if (!genres || secondary == null)
-            return secondary;
+        if (secondary == null) return null;
+        var storeId = secondary.Value.Info.ProductId;
+        if (!ids.Contains(storeId, StringComparer.OrdinalIgnoreCase))
+        {
+            // The index has fewer fields. Resolve just the verified revision for credits, synopsis and genres.
+            var full = await Details(code, [storeId], genres, ct).ConfigureAwait(false);
+            if (full != null)
+                return (full.Value.Info.FillFrom(secondary.Value.Info), full.Value.Image != "" ? full.Value.Image : secondary.Value.Image);
+        }
+        if (!genres) return secondary;
         try
         {
             var entry = secondary.Value;
@@ -400,7 +430,7 @@ internal sealed partial class Fanza : IProductSource, IProfileSource, IFilmSourc
         {
             var match = await Find(code, genres, cancel).ConfigureAwait(false);
             if (match == null)
-                throw new LookupProblem("일치하는 작품이 없습니다. 품번 또는 상품 링크를 확인하세요.");
+                return await RecoverJacket(code, cancel).ConfigureAwait(false);
             var (info, source) = match.Value;
             if (!genres)
                 info = info with

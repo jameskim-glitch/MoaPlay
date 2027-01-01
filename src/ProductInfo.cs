@@ -21,6 +21,7 @@ public sealed record WorkInfo
     [JsonIgnore] public string Url => "https://video.dmm.co.jp/av/content/?id=" + Uri.EscapeDataString(ProductId);
     [JsonIgnore] public string ImagePath => Artwork.PathFor(ImageKey);
     [JsonIgnore] public bool HasImage => ImageKey != "" && File.Exists(ImagePath);
+    [JsonIgnore] public bool JacketOnly => ImageKey != "" && RawTitle == "" && RawPlot == "" && Cast.Length == 0 && Maker == "" && Released == "";
     [JsonIgnore] public string RawTitle => TitleKo != "" ? TitleKo : TitleJa;
     [JsonIgnore] public string RawPlot => PlotKo != "" ? PlotKo : PlotJa;
     [JsonIgnore] public string Title => TitleKo != "" ? MaskedText.Korean(TitleKo, TitleJa) : MaskedText.Clean(TitleJa);
@@ -154,9 +155,13 @@ public sealed partial class Movie
         PreferOnlineCover = false;
         MatchNote = "";
     }
-    public void SetInfo(WorkInfo data, bool pin)
+    public void SetInfo(WorkInfo data, bool pin, string? requested = null)
     {
         data.Validate();
+        if (requested != null && (ProductIds.Input(requested) is not { } lookup || !ProductIds.Matches(lookup, data.ProductId)))
+            throw new InvalidDataException("조회 품번과 상품 번호가 일치하지 않습니다.");
+        if (data.JacketOnly && Online != null && Online.ProductId != data.ProductId)
+            throw new InvalidDataException("다른 상품의 표지로 저장된 작품 정보를 교체할 수 없습니다.");
         if (Online?.ProductId != data.ProductId)
         {
             HiddenCredits = [];
@@ -165,7 +170,7 @@ public sealed partial class Movie
         Online = data.FillFrom(Online);
         if (pin || Code == "")
         {
-            Code = data.SourceCode;
+            Code = requested ?? data.SourceCode;
             CodeFixed = pin;
         }
         MatchNote = "";

@@ -14,12 +14,13 @@ internal sealed partial class WorkDialog
     readonly Window owner;
     internal readonly Sheet Sheet;
     internal readonly TextBox InputCode;
-    readonly Button fetch, save, detach, edit;
+    readonly Button fetch, save, detach, edit, paste;
     readonly StackPanel view;
     readonly TextBlock status;
     CancellationTokenSource? request;
     WorkInfo? preview;
     bool jp, closed;
+    WorkInfo[] choices = [];
     bool editing;
     public string Actor { get; private set; } = "";
     internal Movie? StartFilm
@@ -72,10 +73,11 @@ internal sealed partial class WorkDialog
         query.Put(InputCode.Placeholder("품번 또는 FANZA / DMM 상품 링크 입력", true));
         fetch = query.Put(ActionBtn("search", "조회", () => _ = Lookup(), "active", 38).Space(8), 1);
         InputCode.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; _ = Lookup(); } };
-        InputCode.TextChanged += (_, _) => { if (preview != null) { preview = null; jp = false; Render(); } };
+        InputCode.TextChanged += (_, _) => { if (preview != null || choices.Length != 0) { preview = null; choices = []; jp = false; Render(); } };
         status = Sheet.Body.Put(Txt("", 13, Soft, false, true).Space(0, 10));
         view = Sheet.Body.Put(Col().Space(0, 16));
         detach = Sheet.Option("받은 정보 해제", Detach, false, "ghost");
+        paste = Sheet.Option("정보 붙여넣기", PasteInfo, false, "active");
         edit = Sheet.Option("직접 편집", () => { editing = true; Sheet.Close(); });
         Sheet.Option("닫기");
         save = Sheet.Option("이 정보 적용", Commit, true);
@@ -130,6 +132,7 @@ internal sealed partial class WorkDialog
             return;
         }
         preview = null;
+        choices = [];
         jp = false;
         Sheet.Warn("");
         var life = request = new CancellationTokenSource();
@@ -149,7 +152,7 @@ internal sealed partial class WorkDialog
             }
         }
         catch (OperationCanceledException) { if (!closed) { Render(); Message("조회를 중지했습니다. 저장된 정보는 그대로입니다."); } }
-        catch (LookupProblem error) { if (!closed) { Render(); Message(error.Message, Amber); } }
+        catch (LookupProblem error) { if (!closed) { choices = error.Choices; Render(); Message(error.Message, Amber); } }
         catch (Exception ex) { Paths.Log("info-preview", ex); if (!closed) { Render(); Message("작품 정보를 읽지 못했습니다. 기존 정보는 유지됩니다.", Amber); } }
         finally { life.Dispose(); request = null; if (!closed) Block(false); }
     }
@@ -158,6 +161,7 @@ internal sealed partial class WorkDialog
         InputCode.IsEnabled = !live;
         save.IsEnabled = !live;
         edit.IsEnabled = !live;
+        paste.IsEnabled = !live;
         detach.IsEnabled = !live;
         fetch.Content = Row(Ui.Icon(live ? "x" : "search", 17, live ? Rose : Green).Space(0, 0, 7), Txt(live ? "중지" : "조회", 14, live ? Rose : Green, true));
         if (live)
@@ -172,7 +176,7 @@ internal sealed partial class WorkDialog
             var key = ProductIds.Input(InputCode.Text);
             if (key == null || !ProductIds.Matches(key, preview.ProductId))
                 throw new InvalidDataException("조회한 품번을 다시 확인하세요.");
-            home.Db.ModifyInfo(item, m => m.SetInfo(preview, true));
+            home.Db.ModifyInfo(item, m => m.SetInfo(preview, true, key.Text));
             preview = null;
             Sheet.Finish();
         }
@@ -233,15 +237,30 @@ internal sealed partial class WorkDialog
         bool busy = home.CatalogJobs.Busy && home.CatalogJobs.Includes(item);
         var info = preview ?? item.Online;
         bool trial = preview != null;
-        save.ShowIf(trial);
+        bool otherJacket = trial && info!.JacketOnly && item.Online != null && info.ProductId != item.Online.ProductId;
+        save.ShowIf(trial && !otherJacket);
         edit.ShowIf(!trial);
-        detach.ShowIf(item.Online != null && !trial && !busy);
-        if (trial)
+        paste.ShowIf(!trial && !busy);
+        detach.ShowIf(item.Online != null && !trial && !busy && choices.Length == 0);
+        if (choices.Length > 0)
+        {
+            ShowCandidates();
+            return;
+        }
+        if (otherJacket)
+            Message("이미 다른 상품이 연결되어 있습니다. 새 표지만으로 기존 정보를 덮어쓸 수 없습니다.", Amber);
+        else if (trial && info!.JacketOnly)
+            Message("DMM 공식 표지만 확인했습니다. 적용하면 같은 상품에 저장된 제목과 배우 정보는 유지됩니다.", Amber);
+        else if (trial)
             Message("미리보기입니다. 품번과 표지를 확인한 뒤 ‘이 정보 적용’을 누르세요.", Green);
         else if (busy)
             Message("작품 정보를 처리하는 중입니다. 완료하면 이 창에도 반영됩니다.", Green);
         else if (item.MatchNote != "")
             Message(item.MatchNote, Amber);
+        else if (info?.JacketOnly == true)
+            Message(item.Title != "" || item.Actors.Length > 0 || item.Studio != "" || item.Description != "" || item.ReleaseDate != ""
+                ? "DMM에서 표지만 받았습니다. 제목과 출연 등 직접 추가한 정보는 다시 조회해도 보존됩니다."
+                : "DMM 공식 표지 · 상세 정보를 받지 못했습니다. ‘정보 붙여넣기’로 빈 항목을 채울 수 있습니다.", Amber);
         else if (info != null)
             Message($"최근 조회   {info.SavedUtc.ToLocalTime():yyyy.MM.dd  HH:mm}     ·     {info.ProductId}");
         else
@@ -278,11 +297,13 @@ internal sealed partial class WorkDialog
         }
         var about = lead.Put(Col(), 1);
         var row = about.Put(new WrapPanel());
-        string label = info?.SourceCode ?? item.Code;
+        string label = trial ? ProductIds.Input(InputCode.Text)?.Text ?? "" : item.Code;
+        if (label == "") label = info?.SourceCode ?? "";
         if (label != "")
             row.Put(Badge(label, Green, Deep).Space(0, 0, 8, 5));
-        if (info != null && info.Released != "")
-            row.Put(Txt(info.Released, 12.5, Soft).Space(2, 0, 0, 5));
+        var date = trial ? info!.Released : item.CatalogDate;
+        if (date != "")
+            row.Put(Txt(date, 12.5, Soft).Space(2, 0, 0, 5));
         string title = jp && info != null ? info.TitleJa : trial ? item.Words.Title(info!) : item.DisplayTitle;
         if (title == "")
             title = item.Name;
@@ -316,7 +337,9 @@ internal sealed partial class WorkDialog
         }
         if (names.Length == 0)
             chips.Put(Txt("등록된 배우가 없습니다.", 13, Dim));
-        if (info != null)
+        if (info?.JacketOnly == true)
+            about.Put(Badge("DMM 공식 표지", Green, Deep).At(HorizontalAlignment.Left).Space(0, 8));
+        else if (info != null)
         {
             var source = about.Put(Btn("FANZA에서 보기  ↗", () => Source(info), "ghost", null, 30).At(HorizontalAlignment.Left).Space(0, 6));
             source.Padding = new(1, 0, 5, 0);
@@ -363,7 +386,7 @@ internal sealed partial class WorkDialog
             List<string> notes = [];
             if (!info.HasImage)
                 notes.Add("표지를 받지 못했습니다.");
-            if (info.Cast.Length == 0)
+            if (!info.JacketOnly && info.Cast.Length == 0 && item.ActorLines().Length == 0)
                 notes.Add("공개된 배우 정보가 없습니다.");
             if (home.Db.Settings.CatalogPhotos && info.MissingPhotos)
                 notes.Add("일부 배우 사진을 받지 못했습니다.");

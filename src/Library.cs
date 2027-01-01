@@ -264,7 +264,7 @@ public enum Order
 }
 public enum WorkState
 {
-    All, Stored, Pending, Failed, NoCover, NoCast, NoPlot, NoCode, NoGenres, SolidMark, RemainingSolidMark
+    All, Stored, Pending, Failed, NoCover, NoCast, NoPlot, NoCode, NoGenres, SolidMark, RemainingSolidMark, JacketOnly
 }
 public record Filter(string Query = "", string Actor = "", string Tag = "", int? Min = null, int? Max = null, int Stars = 0, Section Scope = Section.All, Order Sort = Order.Added, string Folder = "", string ExactActor = "", string ExactTag = "", WorkState Work = WorkState.All, string PersonKey = "")
 {
@@ -357,9 +357,10 @@ public record Filter(string Query = "", string Actor = "", string Tag = "", int?
                 return false;
             bool workMatch = Work switch
             {
-                WorkState.Stored => v.HasMatch,
+                WorkState.Stored => v.Online is { JacketOnly: false },
                 WorkState.Pending => !v.HasMatch,
                 WorkState.Failed => v.MatchNote.Length > 0,
+                WorkState.JacketOnly => v.Online?.JacketOnly == true,
                 WorkState.NoCover => v.Online != null && !v.Online.HasImage,
                 WorkState.NoCast => v.Online?.Cast.Length == 0,
                 WorkState.NoPlot => v.Online?.PlotJa == "",

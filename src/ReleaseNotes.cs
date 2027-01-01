@@ -10,11 +10,11 @@ internal static class ReleaseNotes
 {
     // Kept with the executable so the installed version can be read offline.
     internal const string Current = """
-        - 영상 목록에서 일괄 삭제를 누르고 여러 영상을 고르세요. 한 페이지, 검색 결과 전체, Shift 범위 선택을 지원합니다.
-        - 목록에서만 제거하면 원본은 그대로 남습니다. 그대로인 파일은 다시 스캔해도 돌아오지 않으며 파일이나 폴더를 직접 추가하면 다시 등록됩니다.
-        - 연결 끊긴 항목만 정리하면 파일이 없다고 확인한 등록만 지웁니다. 보관함 점검에서도 바로 열 수 있습니다.
-        - 원본을 휴지통으로 이동하려면 파일별 경로와 용량을 검토하고 ‘휴지통’을 입력해 확인하세요. 외부 자막과 표지는 그대로 둡니다.
-        - 실행 전에 보관함 백업을 만들고 검증합니다. 백업에 원본은 포함되지 않습니다. 중지하거나 일부 파일이 실패하면 성공한 항목만 목록에서 제거합니다.
+        - 품번 뒤에 FHD 같은 화질 표시가 붙어도 품번을 찾습니다. 상품 번호에 필요한 접두사와 영문 끝글자도 확인합니다.
+        - FANZA에 재출시판만 있으면 같은 품번으로 다시 찾습니다. 후보가 여러 개면 작품 정보에서 직접 선택하세요.
+        - 상세 정보를 받지 못하면 품번이 일치하는 DMM 공식 표지를 확인합니다. ‘공식 표지만 받음’ 필터로 모아 볼 수 있습니다.
+        - FANZA 조회에서 ‘미조회·실패·표지만 다시 찾기’를 선택하면 보완이 필요한 영상만 다시 조회합니다.
+        - 작품 정보의 ‘정보 붙여넣기’로 품번이 맞는 빈 항목만 채우세요. 저장 전 미리보기와 최근 변경 내역에서 실행 취소를 지원합니다.
         """;
     internal sealed record Line(string Text, bool Header = false, bool Bullet = false);
     static readonly Regex Hidden = new(@"<!--[\s\S]*?-->|<[^<>\n]+>|[\p{Cc}\p{Cf}-[\n]]", RegexOptions.NonBacktracking);
