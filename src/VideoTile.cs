@@ -31,6 +31,11 @@ internal sealed class VideoTile : Border
     Point? origin;
     bool loading, hover;
     double ratio = -1;
+    // Resolve at button release, never from a previous hover sample.
+    internal static double? CoverPoint(Point point, double width, double height, double duration, bool enabled)
+        => enabled && width > 0 && height > 0 && duration > 1 && point.Y >= height * .70 && point.Y <= height &&
+           point.X >= 0 && point.X <= width ? Math.Clamp(point.X / width, 0, .99) * duration : null;
+
     public VideoTile(Shell owner, Movie m, bool asList, CancellationToken token)
     {
         shell = owner;
@@ -136,7 +141,17 @@ internal sealed class VideoTile : Border
                 return;
             var p = e.GetPosition(cover);
             if (p.Y < cover.ActualHeight * .7 || cover.ActualWidth < 1)
+            {
+                if (ratio >= 0)
+                {
+                    ratio = -1;
+                    seek.ShowIf(false);
+                    hoverTag.ShowIf(false);
+                    Schedule(-1, 240);
+                }
+                origin = null;
                 return;
+            }
             if (origin.HasValue && Math.Abs(p.X - origin.Value.X) < 8)
                 return;
             var location = Math.Clamp(p.X / cover.ActualWidth, 0, .99);
@@ -153,7 +168,8 @@ internal sealed class VideoTile : Border
         {
             if (e.Handled || favorite.IsMouseOver || hideFromWatching?.IsMouseOver == true || sceneBadge?.IsMouseOver == true || groupButton?.IsMouseOver == true)
                 return;
-            double? start = ratio >= 0 ? ratio * m.Duration : null;
+            double? start = CoverPoint(e.GetPosition(cover), cover.ActualWidth, cover.ActualHeight, m.Duration,
+                shell.Db.Settings.Preview && !m.Unavailable);
             StopPreview();
             e.Handled = true;
             shell.PlayCard(m, start);

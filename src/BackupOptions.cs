@@ -72,18 +72,19 @@ public partial class Shell
         var enable = body.Put(Check("모아플레이가 열려 있는 동안 자동 백업", policy.Enabled));
         body.Put(Txt("마지막 백업에서 지정한 기간이 지나면 앱을 열었을 때와 실행 중에 확인합니다. 영상 원본, 외부 자막과 연결 모델은 포함하지 않습니다.",
             13, Soft, false, true).Space(0, 8)).LineHeight = 20;
-        var row = body.Put(GridOf("* * *").Space(0, 14));
+        var row = body.Put(GridOf("* * * *").Space(0, 14));
         TextBox FieldAt(string title, int value, int index)
         {
             var input = Input(value.ToString(CultureInfo.InvariantCulture));
-            input.MaxLength = 4;
-            row.Put(Field(title, input).Space(0, 0, index == 2 ? 0 : 9), index);
+            input.MaxLength = index == 3 ? 7 : 4;
+            row.Put(Field(title, input).Space(0, 0, index == 3 ? 0 : 9), index);
             return input;
         }
         var period = FieldAt("백업 주기  ·  일", policy.Interval, 0);
         var count = FieldAt("최근 개수  ·  개", policy.Keep, 1);
         var days = FieldAt("보관 기간  ·  일", policy.Days, 2);
-        body.Put(Txt("새 백업을 확인한 뒤 같은 폴더의 자동 백업 중 개수 또는 기간을 넘긴 파일을 정리합니다. 수동 백업과 복원 전 백업은 남깁니다.",
+        var size = FieldAt("용량  ·  MB", policy.Megabytes, 3);
+        body.Put(Txt("용량 0은 제한 없음입니다. 검증한 최신 1개는 항상 남기고 같은 폴더의 자동 백업에만 개수·기간·용량을 적용합니다. 수동 백업과 병합·복원 전 백업은 데이터 관리에서 정리하세요.",
             13, Soft, false, true).Space(0, 10)).LineHeight = 20;
         var dir = body.Put(GridOf("* a a").Space(0, 14));
         dir.Put(Txt("저장 위치", 14, White, true));
@@ -102,7 +103,8 @@ public partial class Shell
         {
             if (!int.TryParse(period.Text, out int every) || !int.TryParse(count.Text, out int keep) || !int.TryParse(days.Text, out int age))
                 throw new InvalidDataException("주기, 개수와 기간을 숫자로 입력하세요.");
-            var value = new BackupPolicy(enable.IsChecked == true, every, keep, age, folder);
+            if (!int.TryParse(size.Text, out int mb)) throw new InvalidDataException("보관 용량을 MB 단위 숫자로 입력하세요.");
+            var value = new BackupPolicy(enable.IsChecked == true, every, keep, age, folder) { Megabytes = mb };
             if (value.Enabled) value.Validate();
             else (value with { Folder = "" }).Validate();
             return value;

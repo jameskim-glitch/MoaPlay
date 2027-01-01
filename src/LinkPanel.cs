@@ -25,7 +25,7 @@ public partial class Shell
             {
                 var selection = chosen.ToArray();
                 if (!AskMerge(w, selection) || ConfirmLinkChanges(w, selection) is not { } approved) return;
-                int count = Db.RelinkMany(selection, approved);
+                int count = Db.RelinkMany(selection, approved, w);
                 if (folderChoice != "" && approved.FirstOrDefault(f => f.Old.Equals(Library.FolderName(folderChoice), StringComparison.OrdinalIgnoreCase)) is { } remapped)
                     folderChoice = remapped.Target;
                 if (activeSmart != null) activeSmart = Pref.SmartLists.Find(x => x.Id == activeSmart.Id);

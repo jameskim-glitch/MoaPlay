@@ -127,7 +127,7 @@ public partial class Shell
 
     void FillVideoInfo(Window owner)
     {
-        var missing = Db.Items.Where(m => !m.Unavailable && (m.Duration <= 0 || m.Height <= 0)).Select(m => m.Copy()).ToArray();
+        var missing = Db.Items.Where(m => !m.Unavailable && (m.Duration <= 0 || m.Height <= 0 || m.Width <= 0)).Select(m => m.Copy()).ToArray();
         if (missing.Length == 0) { Sheet.Info(owner, "길이·화질 확인", "확인할 영상이 없습니다."); return; }
         var ui = new AnalysisPanel(owner, "길이·화질 확인",
             $"길이나 화질이 비어 있는 {missing.Length:N0}편의 파일 정보를 내 PC에서 읽습니다. 대화창을 닫으면 중지합니다.");

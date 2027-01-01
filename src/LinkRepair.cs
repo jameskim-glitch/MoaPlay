@@ -211,7 +211,7 @@ public sealed partial class Library
         }
     }
 
-    internal int RelinkMany(IReadOnlyList<LinkMatch> matches, IReadOnlyCollection<FolderMove>? approved = null)
+    internal int RelinkMany(IReadOnlyList<LinkMatch> matches, IReadOnlyCollection<FolderMove>? approved = null, System.Windows.Window? owner = null)
     {
         var reserved = Items.ToDictionary(m => m.FilePath, StringComparer.OrdinalIgnoreCase);
         var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -252,6 +252,23 @@ public sealed partial class Library
             if (merged.Count != 0) { p.Shelves = shelves; p.TitleGroups = groups; }
         }
         var queue = RemapQueue(merged);
+        var prior = queue == null ? null : ReadQueue();
+        var nextPolicy = repoint != null ? LocalFolders.Remap(approved!) : LocalFolders;
+        BackupFile? rescue = null;
+        string structure = "";
+        if (merged.Count > 0)
+        {
+            var next = Settings.Snapshot();
+            Apply(next);
+            next.CheckLists();
+            structure = Structure(next, movies.Select(m => m.Current.Key).ToHashSet(), repoint == null ? null : nextPolicy);
+            var signatures = movies.SelectMany(p => p.Other == null ? new[] { p.Current } : [p.Current, p.Other])
+                .ToDictionary(m => m.Key, Recovery.FilmSignature);
+            rescue = SafetyBackup("before-merge", owner);
+            if (signatures.Any(p => FindMovie(p.Key) is not { } live || Recovery.FilmSignature(live) != p.Value))
+                throw new InvalidDataException("백업하는 동안 영상 정보가 바뀌었습니다. 다시 확인하세요.");
+            foreach (var match in matches) LinkRepair.Validate(match);
+        }
         var batch = Guid.NewGuid().ToString("N");
         using var tx = db.BeginTransaction();
         if (repoint != null || merged.Count > 0) StageSettings(tx, Apply);
@@ -261,7 +278,6 @@ public sealed partial class Library
             PutLocal("queue", order, tx: tx);
             PutLocal("queue-cursor", new QueueCursor(order.Current.Key, order.Index, queue.Position), tx: tx);
         }
-        var nextPolicy = repoint != null ? LocalFolders.Remap(approved!) : LocalFolders;
         if (repoint != null) PutLocal("folder-detection", nextPolicy, tx: tx);
         if (repoint != null && merged.Count == 0)
         {
@@ -272,11 +288,16 @@ public sealed partial class Library
         }
         foreach (var (current, updated, map, other) in movies)
         {
+            var moved = other == null || ChangeDays == 0 ? [] : Slots(other.Key, tx, out _);
             MoveReviewReferences(current, updated, map, tx);
             if (other != null) AbsorbRegistration(other, updated, tx);
-            else RememberMove(batch, current, updated, map, tx);
+            if (rescue == null) RememberMove(batch, current, updated, map, tx);
+            else if (ChangeDays != 0) RememberMerge(batch, current, updated, other, map, moved, rescue,
+                repoint == null ? null : LocalFolders, structure, tx);
             Save(updated, tx);
         }
+        if (ChangeDays != 0 && prior != null && queue != null)
+            PutLocal("merge-queue", new MergeQueue(prior, QueueHash(queue)), name: batch, tx: tx);
         tx.Commit();
         Apply(Settings);
         LocalFolders = nextPolicy;

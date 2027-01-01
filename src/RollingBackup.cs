@@ -5,9 +5,11 @@ namespace MoaPlay;
 
 internal sealed record BackupPolicy(bool Enabled = false, int Interval = 1, int Keep = 5, int Days = 30, string Folder = "")
 {
+    public int Megabytes { get; init; }
     internal string DirectoryPath => Folder == "" ? Path.Combine(Paths.Root, "Backups") : Folder;
     internal void Validate()
     {
+        if (Megabytes is < 0 or > 1000000) throw new InvalidDataException("용량은 0~1,000,000MB 사이에서 입력하세요.");
         if (Interval is < 1 or > 365 || Keep is < 1 or > 100 || Days is < 1 or > 3650)
             throw new InvalidDataException("주기 1~365일, 개수 1~100개, 보관 기간 1~3,650일 안에서 입력하세요.");
         string directory = SafeRemoval.Normalize(DirectoryPath);
@@ -76,6 +78,8 @@ internal static class RollingBackup
         var retained = new List<BackupRun> { fresh };
         List<string> removed = [];
         int protectedCount = 0;
+        long retainedBytes = fresh.File.Bytes;
+        long budget = policy.Megabytes == 0 ? long.MaxValue : (long)policy.Megabytes << 20;
         foreach (var entry in prior.OrderByDescending(p => p.At))
         {
             var file = entry.File;
@@ -86,8 +90,9 @@ internal static class RollingBackup
             { retained.Add(entry); continue; }
             if (!File.Exists(path)) { removed.Add(path); continue; }
             if (retained.Count(x => string.Equals(Path.GetDirectoryName(x.File.PathName), folder,
-                StringComparison.OrdinalIgnoreCase)) < policy.Keep && fresh.At - entry.At <= TimeSpan.FromDays(policy.Days))
-            { retained.Add(entry); continue; }
+                StringComparison.OrdinalIgnoreCase)) < policy.Keep && fresh.At - entry.At <= TimeSpan.FromDays(policy.Days) &&
+                retainedBytes + file.Bytes <= budget)
+            { retained.Add(entry); retainedBytes += file.Bytes; continue; }
             try
             {
                 var snapshot = BackupFile.Inspect(path, token);

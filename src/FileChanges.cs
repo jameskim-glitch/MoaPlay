@@ -151,7 +151,9 @@ public partial class Shell
         if (!selection.Any(x => x.RegisteredKey != null)) return true;
         var w = new Sheet(owner, "먼저 등록된 영상과 병합", 776);
         w.Body.Put(Head("서로 다른 정보가 있으면 우선할 항목을 고르세요", 16));
-        w.Body.Put(Txt("각 파일을 확인하세요. 재생수는 합산하고 최근 재생 위치, 즐겨찾기, 태그, 자막과 겹치지 않는 북마크를 합칩니다. 같은 시각·범위의 북마크와 별점 충돌은 선택한 쪽을 따릅니다. 병합으로 줄어든 항목은 변경 내역에서 분리할 수 없습니다.", 13, Soft, false, true).Space(0, 10));
+        w.Body.Put(Txt("각 파일을 확인하세요. 재생수는 합산하고 최근 재생 위치, 즐겨찾기, 태그, 자막과 겹치지 않는 북마크를 합칩니다. 같은 시각·범위의 북마크와 별점 충돌은 선택한 쪽을 따릅니다. 같은 북마크의 태그와 배우, 재생수는 합칩니다.", 13, Soft, false, true).Space(0, 10));
+        w.Body.Put(Txt(Db.ChangeDays == 0 ? "병합 전 ZIP을 백업합니다. 현재 변경 기록이 꺼져 있어 개별 분리 기능은 사용할 수 없습니다."
+            : "병합 전 ZIP을 백업합니다. 이후에 해당 정보를 변경하지 않았다면 최근 변경 내역에서 병합을 취소하고 분리할 수 있습니다.", 13, Db.ChangeDays == 0 ? Amber : Green, false, true).Space(0, 8));
         var body = Col();
         w.Body.Put(Scroll(body).Space(0, 15)).MaxHeight = Math.Clamp(w.MaxHeight - 355, 190, 470);
         string Describe(Movie x) => $"{x.DisplayTitle}\n★ {x.Rating}   ·   북마크 {x.Scenes.Length}개   ·   재생 {x.Plays}회   ·   자막 {x.Tracks.Count}개";

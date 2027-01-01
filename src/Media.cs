@@ -57,11 +57,12 @@ public static partial class Media
         catch (System.ComponentModel.Win32Exception) { }
     }
     public static string Num(double x) => x.ToString("0.###", CultureInfo.InvariantCulture);
-    public static async Task<(double Duration, int Width, int Height, bool Audio)> Probe(string path, CancellationToken ct, List<string>? audioTracks = null)
+    public static async Task<(double Duration, int Width, int Height, bool Audio)> Probe(string path, CancellationToken ct, List<string>? audioTracks = null, List<SceneMark>? chapterList = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         string fields = "stream=codec_type,width,height,duration:stream_disposition=attached_pic:format=duration";
+        if (chapterList != null) fields += ":chapter=start_time:chapter_tags=title";
         if (audioTracks != null) fields += ":stream_tags=language";
         using var child = Launch(Paths.Ffprobe, "-v", "error", "-protocol_whitelist", "file,pipe,crypto,data", "-show_entries", fields, "-of", "json", path);
         using var reg = timeout.Token.Register(() => Stop(child));
@@ -98,6 +99,15 @@ public static partial class Media
                     if (duration == 0)
                         duration = Parse(s);
                 }
+            }
+        if (chapterList != null && doc.RootElement.TryGetProperty("chapters", out var sections))
+            foreach (var row in sections.EnumerateArray().Take(10000))
+            {
+                if (!row.TryGetProperty("start_time", out var at) || !double.TryParse(at.ToString(), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var t) || !double.IsFinite(t) || t < 0 || t >= 3600000) continue;
+                string name = row.TryGetProperty("tags", out var info) && info.TryGetProperty("title", out var title)
+                    ? SceneMark.Label(title.ToString()) : "";
+                chapterList.Add(new(t, null, name == "" ? $"챕터 {chapterList.Count + 1}" : name));
             }
         return (duration, w, h, audio);
     }

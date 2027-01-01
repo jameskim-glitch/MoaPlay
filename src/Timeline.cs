@@ -10,7 +10,6 @@ public partial class Viewer
     readonly CancellationTokenSource seekLife = new();
     bool dragPaused;
     double? pendingSeek;
-    double? previousPosition;
     long seekStarted;
 
     void BindTimeline()
@@ -43,12 +42,12 @@ public partial class Viewer
         var track = timeline.Template?.FindName("PART_Track", timeline) as Track;
         double thumb = track?.Thumb?.ActualWidth ?? 0;
         double span = Math.Max(1, timeline.ActualWidth - thumb);
-        return Math.Clamp((x - thumb * .5) / span, 0, 1) * Movie.Duration;
+        return timeline.Minimum + Math.Clamp((x - thumb * .5) / span, 0, 1) * (timeline.Maximum - timeline.Minimum);
     }
     void SetTimelineDuration(double duration)
     {
         Movie.Duration = double.IsFinite(duration) && duration > 0 ? duration : 0;
-        timeline.Maximum = Movie.Duration > 0 ? Movie.Duration : 1;
+        BindParts();
         PaintMarks();
     }
     async void ProbeDuration()
@@ -69,15 +68,16 @@ public partial class Viewer
         catch (Exception ex) { if (!token.IsCancellationRequested) Paths.Log("duration", ex); }
     }
     (double At, double Total, bool Fine)? lastReadout;
-    void ShowTime(double seconds)
+    void ShowTime(double seconds) => ShowGlobalTime(SpanOffset + seconds);
+    void ShowGlobalTime(double seconds)
     {
         if (Movie.Duration > 0)
-            timeline.Value = Math.Clamp(seconds, 0, Movie.Duration);
-        var readout = (fineTime ? Math.Round(seconds, 3) : Math.Floor(seconds), Math.Floor(Movie.Duration), fineTime);
+            timeline.Value = Math.Clamp(seconds, timeline.Minimum, timeline.Maximum);
+        var readout = (fineTime ? Math.Round(seconds, 3) : Math.Floor(seconds), Math.Floor(SpanDuration), fineTime);
         if (lastReadout == readout)
             return;
         lastReadout = readout;
-        position.Text = (fineTime ? SceneMark.SceneTime(seconds) : Times.Clock(seconds)) + "  /  " + (Movie.Duration > 0 ? Times.Clock(Movie.Duration) : "--:--");
+        position.Text = (fineTime ? SceneMark.SceneTime(seconds) : Times.Clock(seconds)) + "  /  " + (SpanDuration > 0 ? Times.Clock(SpanDuration) : "--:--");
     }
     bool CanScrub()
     {
@@ -104,10 +104,10 @@ public partial class Viewer
         if (IsActive && Keyboard.FocusedElement is TextBox)
             canvas.Focus();
         double x = PointerX(e);
-        double at = TimeAt(x);
+        double at = AdjustedPoint(x);
         if (!timeline.CaptureMouse())
         {
-            SeekTo(at);
+            JumpGlobal(at);
             return;
         }
         seeking = true;
@@ -115,7 +115,7 @@ public partial class Viewer
         if (!dragPaused)
             engine.Paused = true;
         view.Discontinuity();
-        ShowTime(at);
+        ShowGlobalTime(at);
         ShowSeekPreview(x, at);
         ShowControls();
     }
@@ -124,10 +124,10 @@ public partial class Viewer
         if (!initialized || Movie.Duration <= 0 || engine?.Loaded != true)
             return;
         double x = PointerX(e);
-        double at = TimeAt(x);
+        double at = AdjustedPoint(x);
         if (seeking)
         {
-            ShowTime(at);
+            ShowGlobalTime(at);
             e.Handled = true;
         }
         ShowSeekPreview(x, at);
@@ -138,7 +138,7 @@ public partial class Viewer
             return;
         e.Handled = true;
         // A fast flick can finish between two MouseMove events.
-        FinishDrag(TimeAt(PointerX(e)));
+        FinishDrag(AdjustedPoint(PointerX(e)));
     }
     void CancelDrag()
     {
@@ -155,19 +155,21 @@ public partial class Viewer
             return;
         try
         {
-            if (desired is not double value || !SeekTo(value))
+            if (desired is not double value || !JumpGlobal(value, dragPaused))
                 ShowTime(pendingSeek ?? engine.Time);
         }
         finally
         {
-            if (!dragPaused)
-                engine.Paused = false;
-            view.Discontinuity();
-            ShowControls();
+            if (!closed)
+            {
+                if (!dragPaused && engine != null) engine.Paused = false;
+                view.Discontinuity();
+                ShowControls();
+            }
         }
     }
     public void Go(double at) => SeekTo(at);
-    bool SeekTo(double seconds)
+    bool SeekTo(double seconds, bool remember = true)
     {
         if (engine?.Loaded != true || !double.IsFinite(seconds))
             return false;
@@ -190,7 +192,12 @@ public partial class Viewer
         }
         view.Discontinuity();
         if (Math.Abs(origin - target) > .01)
-            previousPosition = origin;
+        {
+            Trail.Previous = new(Movie.Key, origin);
+            if (remember) Trail.Add(Trail.Previous.Value);
+        }
+        if (zoomLevel > 0 && (SpanOffset + target < timeline.Minimum || SpanOffset + target > timeline.Maximum))
+            RangeZoom(zoomLevel, SpanOffset + target);
         seekStarted = Environment.TickCount64;
         pendingSeek = target;
         ShowTime(target);
@@ -199,12 +206,12 @@ public partial class Viewer
     }
     void UndoSeek()
     {
-        if (previousPosition is not double at)
+        if (Trail.Previous is not { } previous || Resolve(previous) is not double at)
         {
             Tell("되돌릴 이동이 없습니다.");
             return;
         }
-        if (CanScrub() && SeekTo(at))
+        if (CanScrub() && JumpGlobal(at) && !closed)
             Tell("이전 위치  ·  " + Times.Clock(at));
     }
     // Avoid briefly painting the old decoder timestamp over the requested point.
@@ -229,7 +236,7 @@ public partial class Viewer
             return;
         if (Movie.Duration > 0)
         {
-            if (!SeekTo((pendingSeek ?? engine.Time) + change))
+            if (!JumpGlobal(WorkTime + change))
                 return;
         }
         else
@@ -241,7 +248,7 @@ public partial class Viewer
                 return;
             }
         }
-        Tell(change > 0 ? $"+{change}초" : $"{change}초");
+        if (!closed) Tell(change > 0 ? $"+{change}초" : $"{change}초");
     }
     internal void JumpToTime()
     {
@@ -257,8 +264,8 @@ public partial class Viewer
         try
         {
             var sheet = new Sheet(this, "시간으로 이동", 430);
-            string total = Times.Clock(Movie.Duration);
-            var field = Input(Times.Clock(pendingSeek ?? player.Time), 42);
+            string total = Times.Clock(SpanDuration);
+            var field = Input(Times.Clock(WorkTime), 42);
             field.MaxLength = 20;
             field.FontSize = 18;
             field.Hint("이동할 시각");
@@ -275,7 +282,7 @@ public partial class Viewer
                     field.SelectAll();
                     return;
                 }
-                if (t > Movie.Duration)
+                if (t > SpanDuration)
                 {
                     sheet.Warn($"영상 길이({total}) 안에서 이동할 시각을 입력하세요.");
                     field.Focus();
@@ -288,11 +295,11 @@ public partial class Viewer
             sheet.Loaded += (_, _) => { field.Focus(); field.SelectAll(); };
             field.TextChanged += (_, _) => sheet.Warn("");
             if (sheet.ShowForm() == true && !closed)
-                SeekTo(destination);
+                JumpGlobal(destination, !resume);
         }
         finally
         {
-            if (resume && player.Loaded)
+            if (resume && !closed && player.Loaded)
                 player.Paused = false;
             if (!closed)
                 ShowControls();
@@ -308,8 +315,8 @@ public partial class Viewer
         };
         if (digit < 0)
             return false;
-        if (CanScrub() && SeekTo(Movie.Duration * digit / 10))
-            Tell($"{digit * 10}%  ·  {Times.Clock(Movie.Duration * digit / 10)}");
+        if (CanScrub() && JumpGlobal(SpanDuration * digit / 10) && !closed)
+            Tell($"{digit * 10}%  ·  {Times.Clock(SpanDuration * digit / 10)}");
         return true;
     }
 }

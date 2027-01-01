@@ -50,6 +50,7 @@ internal sealed record WatchView(FilmRow[] Rows, HashSet<string> NewIds, Followi
 public partial class Shell
 {
     readonly Button watchTool;
+    bool watchCompact;
     readonly DispatcherTimer watchTimer = new() { Interval = TimeSpan.FromSeconds(20) };
     CancellationTokenSource? watchRefresh;
     event Action? WatchChanged;
@@ -58,6 +59,13 @@ public partial class Shell
     {
         if (closing || RestartRequired || MaintenanceActive) return;
         var number = Db.UnreadCount();
+        watchTool.ToolTip = number == 0 ? "관심 배우·찜" : $"관심 배우·찜   ·   새 출연작 {number:N0}편";
+        if (watchCompact)
+        {
+            var label = number == 0 ? "관심 배우·찜" : "관심·찜 " + (number > 99 ? "99+" : number.ToString());
+            watchTool.Content = Txt(label, 13, number == 0 ? Soft : Green, true);
+            return;
+        }
         var content = Row(Ui.Icon("heart", 17, number == 0 ? Soft : Green).Space(0, 0, 7),
             Txt("관심 배우·찜", 14, Soft, true));
         if (number > 0) content.Put(Badge(number > 99 ? "99+" : number.ToString(), Green, Deep).Space(5));

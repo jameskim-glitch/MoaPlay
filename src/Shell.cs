@@ -52,7 +52,7 @@ public partial class Shell : FrameWindow
     internal List<Movie> VisibleItems = [];
     internal List<BookmarkEntry> VisibleBookmarks = [];
     internal List<Movie> CardItems = [];
-    internal bool FoldCards => Pref.CollapseGroups && !selectingCaptions && Scope is not (Section.Offline or Section.Bookmarks) && shelfId == "" && activeSmart == null;
+    internal bool FoldCards => (activeSmart?.ByWork ?? (Pref.CollapseGroups && shelfId == "")) && !selectingCaptions && Scope is not (Section.Offline or Section.Bookmarks);
     int ResultCount => Scope == Section.Bookmarks ? VisibleBookmarks.Count : CardItems.Count;
     internal CancellationTokenSource? importing;
     CancellationTokenSource tilesLife = new();
@@ -74,6 +74,7 @@ public partial class Shell : FrameWindow
         var brand = Row(Logo(32).Space(19, 0, 8), Head("Moa", 21), Txt("Play", 21, Green, true)).At(HorizontalAlignment.Left);
         HeaderContent.Put(brand);
         var homeTools = HeaderContent.Put(Row().Space(210).At(HorizontalAlignment.Left));
+        BuildTravel(homeTools);
         homeTools.Put(ActionBtn("folder", "이동 파일 복구", RecoverPaths, "ghost", 33));
         homeTools.Put(ActionBtn("star", "추천 및 통계", ShowInsights, "ghost", 33).Space(4));
         BuildWindowLinks();
@@ -113,10 +114,12 @@ public partial class Shell : FrameWindow
         }
         Pair(AddTool("작품 묶음", "copies", ManageGroups),
             AddTool("내 컬렉션", "library", () => OpenShelves(Scope == Section.Bookmarks)));
-        AddTool("스마트 재생목록", "playlist", OpenSmartLists);
+        Pair(AddTool("스마트 재생목록", "playlist", OpenSmartLists),
+            AddTool("자동 분류", "filter", ClassificationPanel));
         var sideDivider = nav.Put(Rule().Space(10, 18, 10, 17));
         var browseLabel = nav.Put(Txt("찾아보기", 12, Dim, true).Space(12, 0, 0, 10));
         watchTool = AddTool("관심 배우·찜", "heart", ShowWatchList);
+        Pair(watchTool, AddTool("보관함 점검", "check", ShowHealth));
         Pair(IndexButton("배우", "person"), IndexButton("태그", "tag"));
         Pair(IndexButton("폴더", "folder"), IndexButton("제작사", "library"));
         Pair(AddTool("대사 검색", "search", SearchDialogue), AddTool("중복 영상 검사", "copies", FindDuplicates));
@@ -133,10 +136,18 @@ public partial class Shell : FrameWindow
             foreach (var pair in pairs) pair.Columns = twoColumns ? 2 : 1;
             foreach (var (button, original) in originalButtons)
             {
-                if (twoColumns && button.Content == original)
+                if (button == watchTool)
+                {
+                    watchCompact = twoColumns;
+                    WatchBadge();
+                    button.Padding = twoColumns ? new(1, 0, 1, 0) : new(12, 0, 12, 0);
+                    button.HorizontalContentAlignment = twoColumns ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+                }
+                else if (twoColumns && button.Content == original)
                 {
                     string name = AutomationProperties.GetName(button);
-                    button.Content = Txt(name == "중복 영상 검사" ? "중복 검사" : name, 13.5, Soft, true);
+                    button.Content = Txt(name switch { "중복 영상 검사" => "중복 검사", "스마트 재생목록" => "스마트 목록", _ => name }, 13.5, Soft, true);
+                    button.Hint(name);
                     button.Padding = new(1, 0, 1, 0);
                     button.HorizontalContentAlignment = HorizontalAlignment.Center;
                 }
@@ -204,7 +215,9 @@ public partial class Shell : FrameWindow
         titleRow.Put(PeopleTools().Space(0, 0, 8), 1);
         titleRow.Put(ActionBtn("library", "파일 추가", ChooseFiles).Space(0, 0, 8), 2);
         titleRow.Put(ActionBtn("plus", "폴더 추가", ChooseFolder, "primary"), 3);
-        var searchTools = main.Put(GridOf("*", "a a"), 0, 1);
+        var searchTools = main.Put(GridOf("*", "a a a"), 0, 1);
+        searchTools.Put(quickSearch.Space(0, 9), 0, 2);
+        quickSearch.ShowIf(false);
         searchTools.Put(toolbar);
         BuildCaptionSelection(searchTools);
         var q = toolbar.Put(QueryBox.Placeholder("제목, 배우, 태그, 품번, 북마크 검색", true));
@@ -376,6 +389,7 @@ public partial class Shell : FrameWindow
     internal void ToggleFilter()
     {
         filters.ShowIf(filters.Visibility != Visibility.Visible);
+        lastPanel = filters.Visibility == Visibility.Visible;
         UpdateButtons();
         if (filters.Visibility == Visibility.Visible)
             ActorBox.Focus();
@@ -409,6 +423,13 @@ public partial class Shell : FrameWindow
     void Shortcuts(object sender, KeyEventArgs e)
     {
         if (HasPrompt) return;
+        var navKey = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (Keyboard.Modifiers == ModifierKeys.Alt && navKey is Key.Left or Key.Right)
+        {
+            if (!e.IsRepeat) Visit(navKey == Key.Right);
+            e.Handled = true;
+            return;
+        }
         if (CaptionShortcut(e.Key, Keyboard.Modifiers)) { e.Handled = true; return; }
         if (e.Key == Key.F && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
         {
@@ -489,9 +510,11 @@ public partial class Shell : FrameWindow
         if (activeSmart != null || shelfId != "") Sort.SelectedIndex = Pref.Sort;
         shelfId = "";
         advanced = AdvancedRules.Empty;
+        sceneCriteria = new();
         tagSources = null;
         savedTerms = null;
         activeSmart = null;
+        healthFilter = null;
         QueryBox.Clear();
         ActorBox.Clear();
         TagBox.Clear();
@@ -547,10 +570,11 @@ public partial class Shell : FrameWindow
         if (type == "화질") advanced = advanced with { Quality = entry };
         Refresh();
     }
-    void Turn(int change)
+    internal void Turn(int change)
     {
         if (page + change < 0 || page + change >= PageCount)
             return;
+        scrollRevision++;
         page += change;
         if (browse == "배우")
             ShowPeoplePage();

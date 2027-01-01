@@ -160,8 +160,8 @@ internal sealed class BookmarkTile : Border
         lines.Margin = list ? new(18, 0, 98, 0) : new(13, 10, 40, 11);
         lines.Put(Txt(mark.Name, list ? 16 : 15, White, true));
         lines.Put(Txt(movie.DisplayTitle, list ? 14 : 13, Soft).Space(0, 5));
-        if (mark.Note != "" || mark.Stars > 0)
-            lines.Put(Txt((mark.Stars > 0 ? $"★ {mark.Stars}   " : "") + mark.Note, 12, Amber).Space(0, 4).Hint(mark.Note));
+        if (mark.Detail.Length > 0)
+            lines.Put(Txt(mark.Detail, 12, Amber).Space(0, 4).Hint(mark.Detail));
         var add = layout.Put(IconBtn("plus", "장면 목록에 담기", () =>
         {
             if (!lifetime.IsCancellationRequested) owner.ChooseShelf(true, [ShelfItem.From(movie, mark)]);

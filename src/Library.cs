@@ -268,6 +268,7 @@ public enum WorkState
 }
 public record Filter(string Query = "", string Actor = "", string Tag = "", int? Min = null, int? Max = null, int Stars = 0, Section Scope = Section.All, Order Sort = Order.Added, string Folder = "", string ExactActor = "", string ExactTag = "", WorkState Work = WorkState.All, string PersonKey = "")
 {
+    public SceneCriteria Scene { get; init; } = new();
     public string[]? TagSources { get; init; }
     public SavedTag[]? BoundTerms { get; init; }
     internal IEnumerable<string> ExactWords() => QueryTerms(true)
@@ -290,8 +291,10 @@ public record Filter(string Query = "", string Actor = "", string Tag = "", int?
     internal List<BookmarkEntry> ApplyBookmarks(IEnumerable<Movie> items, out List<Movie> movies, bool sort = true)
     {
         var tokens = QueryTerms();
-        string tagQuery = string.Join(" ", QueryTerms(true).Select(x => "#" + x));
-        var sorted = (this with { Query = tagQuery, Scope = Section.Bookmarks }).Apply(items, sort);
+        var requiredTags = QueryTerms(true);
+        var bound = BoundTerms?.ToDictionary(t => t.Text, t => t.Sources.ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+        var sorted = (this with { Query = "", Scope = Section.Bookmarks }).Apply(items, sort);
+        var match = Scene.Compile();
         var entries = new List<BookmarkEntry>();
         var shelf = Shelf(sorted);
         // A movie collection narrows the films, while a scene collection
@@ -308,12 +311,14 @@ public record Filter(string Query = "", string Actor = "", string Tag = "", int?
                 string text = m.SearchText(false);
                 terms = tokens.Where(s => !text.Contains(s, StringComparison.Ordinal)).ToArray();
             }
+            var remainingTags = requiredTags.Where(t => !m.ExactTags([t], false, bound)).ToArray();
             foreach (var mark in m.Scenes)
             {
+                if (!match(mark) || remainingTags.Length > 0 && remainingTags.Except(Times.Names(mark.Tags).Select(GenreTerms.Key)).Any()) continue;
                 if (selected != null && !selected.ContainsKey(ShelfItem.From(m, mark))) continue;
                 if (terms.Length != 0)
                 {
-                    string label = Times.Normal(mark.Name + "\n" + mark.Range + "\n" + mark.Note);
+                    string label = Times.Normal(mark.SearchLabel);
                     if (!terms.All(label.Contains))
                         continue;
                 }
@@ -322,7 +327,14 @@ public record Filter(string Query = "", string Actor = "", string Tag = "", int?
             if (entries.Count != before)
                 movies.Add(m);
         }
-        if (sort && selected != null && Sort == Order.Manual)
+        if (sort && Scene.Order != SceneOrder.Movie)
+            entries = Scene.Order switch
+            {
+                SceneOrder.Stars => entries.OrderByDescending(x => x.Mark.Stars).ToList(),
+                SceneOrder.Plays => entries.OrderByDescending(x => x.Mark.Plays).ToList(),
+                _ => entries.OrderByDescending(x => x.Mark.Saved).ToList()
+            };
+        else if (sort && selected != null && Sort == Order.Manual)
             entries = entries.OrderBy(x => selected[ShelfItem.From(x.Movie, x.Mark)]).ToList();
         return entries;
     }
@@ -597,6 +609,7 @@ public sealed partial class Library : IDisposable
             byKey[v.Key] = v;
         }
         ActorsIndex.Invalidate();
+        if (added > 0) RunRules(Items.Skip(Items.Count - added));
         return (added, exist);
     }
     public int AddNames(IEnumerable<Movie> selected, string[] actors, string[] tags)
@@ -703,6 +716,7 @@ public sealed partial class Library : IDisposable
         cmd.CommandText = "DELETE FROM workspace_data WHERE movie<>'' AND movie NOT IN (SELECT k FROM items)";
         cmd.ExecuteNonQuery();
         ClearQueue(tx);
+        DeleteLocal("folder-status", tx: tx);
         DeleteLocal("release-interval", tx: tx);
         DeleteLocal("actor-releases", tx: tx);
         var policy = LocalFolders.For(data.Settings.Folders);

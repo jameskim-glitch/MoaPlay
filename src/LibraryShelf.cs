@@ -24,7 +24,7 @@ public sealed record ShelfItem(string Key, double? Start = null, double? End = n
         var mark = Mark(film);
         if (mark == null) return Start == null ? film.DisplayTitle : "변경된 북마크";
         return $"{mark.Name}   ·   {mark.Range}" + (End == null ? " ~ " + SceneMark.SceneTime(Until(film)) : "") +
-            (mark.Stars == 0 ? "" : $"   ★ {mark.Stars}") + (mark.Note == "" ? "" : "   ·   " + mark.Note);
+            (mark.Detail == "" ? "" : "   ·   " + mark.Detail);
     }
 }
 public sealed record LibraryShelf(string Id, string Name, bool Scenes, ShelfItem[] Items,
@@ -59,6 +59,7 @@ public sealed partial class Preferences
             throw new InvalidDataException("즐겨찾는 폴더의 경로를 확인하세요.");
         LibraryShelf.Validate(Shelves);
         TitleGroup.Validate(TitleGroups);
+        FilingRule.Check(FilingRules);
         CheckWatches();
         if (FinishPercent is not (90 or 95 or 98 or 100)) throw new InvalidDataException("시청 완료 기준을 확인하세요.");
     }

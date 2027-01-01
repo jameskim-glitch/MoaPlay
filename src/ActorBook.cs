@@ -137,7 +137,7 @@ public sealed partial class Library
             Edits = edits
         });
     }
-    internal void JoinPeople(Performer keep, Performer other, bool confirmed, bool differentIds = false)
+    internal void JoinPeople(Performer keep, Performer other, bool confirmed, bool differentIds = false, System.Windows.Window? owner = null)
     {
         ActorsIndex.Require(keep);
         ActorsIndex.Require(other);
@@ -150,7 +150,12 @@ public sealed partial class Library
         var links = new Dictionary<string, string>(Book.Links);
         foreach (var member in other.Members)
             links[member.Key] = keep.Key;
-        CommitPeople(Book.Relink(links, keep.Members.Concat(other.Members)));
+        var next = Book.Relink(links, keep.Members.Concat(other.Members));
+        next.Check();
+        SafetyBackup("before-actors", owner);
+        ActorsIndex.Require(keep);
+        ActorsIndex.Require(other);
+        CommitPeople(next);
     }
     internal void SplitPerson(Performer current, string separate)
     {

@@ -75,7 +75,13 @@ public partial class Shell
         MaxBox.Clear();
         RatingBox.SelectedIndex = 0;
         WorkBox.SelectedIndex = 0;
-        actorChoice = tagChoice = folderChoice = "";
+        actorChoice = tagChoice = folderChoice = shelfId = "";
+        savedTerms = null;
+        tagSources = null;
+        advanced = AdvancedRules.Empty;
+        sceneCriteria = new();
+        activeSmart = null;
+        healthFilter = null;
         personKey = actor.Key;
         suppress = false;
         Refresh();

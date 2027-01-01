@@ -196,11 +196,30 @@ internal sealed class ActorLinker
         }
         Add(left, 0);
         Add(right, 1);
-        int total = left.Films.Concat(right.Films).DistinctBy(m => m.Key).Count();
+        var films = left.Films.Concat(right.Films).DistinctBy(m => m.Key).OrderByDescending(m => m.Added).ToArray();
+        int total = films.Length;
+        int overlap = left.Films.Length + right.Films.Length - total;
         var pick = Combo(["왼쪽  ·  " + left.Name, "오른쪽  ·  " + right.Name]);
         var choose = s.Body.Put(GridOf("1* 1.1*").Space(0, 16));
         choose.Put(Field("대표로 표시할 배우", pick).Space(0, 0, 7));
         choose.Put(Txt($"묶은 뒤 영상 {total:N0}개\n기존 이름과 사진은 보관되며 다시 분리할 수 있습니다.", 13, Soft, false, true).Space(14, 15), 1);
+        var preview = s.Body.Put(GridOf("* a").Space(0, 13));
+        preview.Put(Txt($"겹치는 영상 {overlap:N0}편  ·  활동명 {left.Members.Count() + right.Members.Count():N0}개  ·  묶기 전에 ZIP 백업", 13, Green, true, true));
+        preview.Put(Btn("영향 받는 영상", () =>
+        {
+            var detail = new Sheet(s, "활동명 병합 미리보기", 698);
+            var first = left.Films.Select(f => f.Key).ToHashSet();
+            var second = right.Films.Select(f => f.Key).ToHashSet();
+            string after = pick.SelectedIndex == 0 ? left.Name : right.Name;
+            detail.Body.Put(Head($"대표 이름  {after}   ·   {total:N0}편", 16));
+            Shell.ShowDifferences(detail, total, (skip, n) => films.Skip(skip).Take(n).Select(m =>
+            {
+                string names = string.Join(", ", new[] { first.Contains(m.Key) ? left.Name : "", second.Contains(m.Key) ? right.Name : "" }.Where(x => x != ""));
+                return $"{m.DisplayTitle}\n{names}  →  {after}";
+            }));
+            detail.Option("닫기");
+            detail.ShowForm();
+        }, "active", null, 32).Space(8), 1);
         bool mismatch = left.NumberConflict(right), blocked = left.BirthConflict(right);
         CheckBox? confirm = null, extra = null;
         if (blocked)
@@ -220,7 +239,7 @@ internal sealed class ActorLinker
             try
             {
                 db.JoinPeople(pick.SelectedIndex == 0 ? left : right, pick.SelectedIndex == 0 ? right : left,
-                    confirm?.IsChecked == true, extra?.IsChecked == true);
+                    confirm?.IsChecked == true, extra?.IsChecked == true, s);
                 s.Finish();
             }
             catch (Exception e) { s.Warn(e.Message); }

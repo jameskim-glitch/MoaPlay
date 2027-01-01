@@ -91,6 +91,8 @@ public sealed partial class Movie
     }
     internal void CheckTags()
     {
+        if (AppliedRules != null && (AppliedRules.Length > 10000 || AppliedRules.Any(id => !Guid.TryParseExact(id, "N", out _))))
+            throw new InvalidDataException("분류 규칙 적용 기록을 확인하세요.");
         if (HiddenGenres == null || HiddenGenres.Length > 1000 || HiddenGenres.Any(s => string.IsNullOrWhiteSpace(s) || s.Length > 110))
             throw new InvalidDataException("숨긴 장르 태그가 올바르지 않습니다.");
     }

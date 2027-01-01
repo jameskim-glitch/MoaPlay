@@ -17,8 +17,6 @@ public partial class Shell
         if (!ReferenceEquals(watching, Db.LocalFolders)) { ResetFolderFeed(); WatchBadge(); }
         QueueStatus();
         searchDelay.Stop();
-        if (reset)
-            page = 0;
         VisibleBookmarks = [];
         if (activeSmart is { } old && old.Criteria == SmartCriteria() && Pref.SmartLists.Find(x => x.Id == old.Id) is { } current && current != old)
         {
@@ -29,6 +27,9 @@ public partial class Shell
         }
         if (activeSmart != null && (browse != "" || !Pref.SmartLists.Contains(activeSmart) ||
             activeSmart.Criteria != SmartCriteria())) activeSmart = null;
+        RecordLocation();
+        PinnedSearches();
+        if (reset) page = 0;
         shelfTool.ShowIf(browse == "" && Db.Items.Count > 0);
         bulk.ShowIf(browse == "" && Db.Items.Count > 0);
         UpdateCaptionSelection();
@@ -65,9 +66,12 @@ public partial class Shell
             b.Padding = new(10, 4, 9, 4);
             chipList.Put(b.Hint(label + " 해제").Space(0, 0, 6, 4));
         }
+        if (healthFilter is { } health)
+            Chip("점검  ·  " + health.Label, () => { healthFilter = null; Refresh(); });
         if (activeSmart is { } smart)
         {
             Chip(smart.Name, () => Navigate(Section.All));
+            chipList.Put(Btn(smart.Pinned ? "고정 해제" : "상단 고정", () => PinSearch(smart), "ghost", null, 30).Space(0, 0, 7, 4));
             bool scenes = smart.Criteria.Scope == Section.Bookmarks;
             chipList.Put(ActionBtn("play", scenes ? "장면만 재생" : "연속 재생", () => StartList(smart), "active", 30)
                 .Space(0, 0, 7, 4)).Padding = new(8, 2, 8, 2);
@@ -93,6 +97,15 @@ public partial class Shell
         {
             chipList.Put(ActionBtn("play", "장면만 재생", () => StartOrder("북마크", ScreenRows(true)), "active", 30).Space(0, 0, 7, 4));
             chipList.Put(ActionBtn("playlist", "장면 목록", () => OpenShelves(true), "ghost", 30).Space(0, 0, 7, 4));
+        }
+        if (browse == "" && Scope == Section.Bookmarks)
+        {
+            chipList.Put(ActionBtn("filter", "장면 필터와 정렬", () =>
+            {
+                if (EditSceneCriteria(this, sceneCriteria) is { } next) { sceneCriteria = next; Refresh(); }
+            }, "active", 30).Space(0, 0, 7, 4));
+            chipList.Put(Btn("장면 일괄 편집", BatchScenes, "ghost", null, 30).Space(0, 0, 7, 4));
+            if (sceneCriteria != new SceneCriteria()) Chip(sceneCriteria.Describe(), () => { sceneCriteria = new(); Refresh(); });
         }
         if (personKey != "")
         {
@@ -191,10 +204,11 @@ public partial class Shell
             return;
         }
         var filter = SmartCriteria();
+        IEnumerable<Movie> input = healthFilter is { } scope ? Db.Items.Where(m => scope.Keys.Contains(m.Key)) : Db.Items;
         if (Scope == Section.Bookmarks)
-            VisibleBookmarks = filter.ApplyBookmarks(Db.Items, out VisibleItems);
+            VisibleBookmarks = filter.ApplyBookmarks(input, out VisibleItems);
         else
-            VisibleItems = filter.Apply(Db.Items);
+            VisibleItems = filter.Apply(input);
         CardItems = FoldCards ? Db.FoldGroups(VisibleItems) : VisibleItems;
         if (!selectingCaptions && Scope is not (Section.Bookmarks or Section.Offline) && activeSmart == null && shelfId == "" &&
             Pref.TitleGroups.Count > 0 && VisibleItems.Any(m => Db.GroupFor(m.Key) != null))

@@ -93,7 +93,7 @@ public partial class Viewer
         box.SelectedIndex = Math.Clamp(selected ?? plan.Index, 0, plan.Entries.Length - 1);
         box.ScrollIntoView(box.SelectedItem);
         var bottom = queueDrawer.Put(Col().Space(14, 0, 14, 15), 0, 4);
-        bottom.Put(Txt("다음 항목은 끌어서 순서를 바꿀 수 있습니다.", 12, Dim, false, true).Space(0, 2, 0, 9));
+        bottom.Put(Txt(plan.Blocks?.Any(b => b.Parts) == true ? "끌어서 작품 단위로 이동합니다. 분할 영상은 차례대로 재생합니다." : "다음 항목은 끌어서 순서를 바꿀 수 있습니다.", 12, Dim, false, true).Space(0, 2, 0, 9));
         bottom.Put(ActionBtn("plus", plan.Scenes ? "다음 장면 추가" : "다음 영상 추가", () => WithPausedPlayer(() =>
         {
             var pool = Db.Items.Where(m => !m.Unavailable);

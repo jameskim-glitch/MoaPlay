@@ -142,7 +142,7 @@ public sealed partial class Movie
             Words.Clean(Online?.TitleJa??""),Words.Clean(Online?.PlotJa??""),Online==null?"":Words.Title(Online),Online==null?"":Words.Plot(Online)];
         var words = fields.Concat(AllActorNames).Concat(AllTagNames).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal);
         movieText = Times.Normal(string.Join("\n", words));
-        searchable = Scenes.Length == 0 ? movieText : movieText + "\n" + Times.Normal(string.Join("\n", Scenes.Select(s => s.Name + "\n" + s.Note)));
+        searchable = Scenes.Length == 0 ? movieText : movieText + "\n" + Times.Normal(string.Join("\n", Scenes.Select(s => s.SearchLabel)));
         indexed = current;
         return includeScenes ? searchable : movieText;
     }
@@ -208,6 +208,8 @@ public sealed partial class Library
         if (!movie.SameCreditSources(copy)) ActorsIndex.Invalidate();
         if (copy.Online?.ImageKey != movie.Online?.ImageKey || copy.PreferOnlineCover != movie.PreferOnlineCover)
             movie.InvalidateCover();
+        bool received = copy.Online != null && movie.Online != copy.Online;
         movie.CopyInfo(copy);
+        if (received) RunRules([movie]);
     }
 }

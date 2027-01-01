@@ -17,7 +17,7 @@ public partial class Shell
         var w = ui.Window;
         var controls = GridOf("1.1* 1.5* a").Space(0, 15);
         w.Body.Children.Insert(1, controls);
-        var scope = controls.Put(Combo([$"전체 영상  {Db.Items.Count:N0}편", $"현재 결과  {VisibleItems.Count:N0}편"], 0));
+        var scope = controls.Put(Combo([$"전체 영상  {Db.Items.Count:N0}편", $"현재 결과  {VisibleItems.Count:N0}편"], healthFilter == null ? 0 : 1));
         var similar = controls.Put(Check("화질이 다른 영상도 비교", true).Space(12), 1);
         var scan = controls.Put(Btn("검사 시작", null, "primary", null, 37), 2);
         var note = Txt("장면 유사 검사는 영상 길이와 여섯 곳의 화면을 비교합니다. 음성이나 자막이 다른 버전도 포함될 수 있습니다.",

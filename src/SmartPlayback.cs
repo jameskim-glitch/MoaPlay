@@ -5,7 +5,7 @@ using static MoaPlay.Ui;
 
 namespace MoaPlay;
 
-internal sealed record ListPlayback(string Name, ShelfItem[] Entries, int Index, bool Repeat = false, bool Shuffle = false)
+internal sealed partial record ListPlayback(string Name, ShelfItem[] Entries, int Index, bool Repeat = false, bool Shuffle = false)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public ShelfItem Current => Entries[Index];
@@ -18,26 +18,37 @@ internal sealed record ListPlayback(string Name, ShelfItem[] Entries, int Index,
     {
         // The played prefix is the actual navigation history. It is never
         // shuffled back into the future until a new repeat cycle begins.
-        var order = Entries.ToArray();
-        int fixedCount = keepCurrent ? Math.Clamp(Index + 1, 0, order.Length) : 0;
-        Random.Shared.Shuffle(order.AsSpan(fixedCount));
-        if (!keepCurrent && Index >= 0 && order.Length > 1 && order[0] == Current)
-            (order[0], order[1]) = (order[1], order[0]);
-        return this with { Entries = order, Index = fixedCount - 1, Shuffle = true, Natural = Natural ?? Entries };
+        int fixedCount = keepCurrent ? LockedCount() : 0;
+        if (Blocks?.Any(b => b.Parts) != true && !Parts)
+        {
+            var order = Entries.ToArray();
+            Random.Shared.Shuffle(order.AsSpan(fixedCount));
+            if (!keepCurrent && Index >= 0 && order.Length > 1 && order[0] == Current)
+                (order[0], order[1]) = (order[1], order[0]);
+            return this with { Entries = order, Index = keepCurrent ? Index : -1, Shuffle = true, Natural = Natural ?? Entries };
+        }
+        var groups = Units(Entries[fixedCount..]);
+        Random.Shared.Shuffle(groups.AsSpan());
+        if (!keepCurrent && Index >= 0 && groups.Length > 1 && groups[0].Contains(Current))
+            (groups[0], groups[1]) = (groups[1], groups[0]);
+        return this with { Entries = [.. Entries.Take(fixedCount), .. groups.SelectMany(x => x)],
+            Index = keepCurrent ? Index : -1, Shuffle = true, Natural = Natural ?? Entries };
     }
 
     internal ListPlayback ToggleMix()
     {
         if (!Shuffle) return Mix(true);
-        var remaining = Entries.Skip(Index + 1).ToHashSet();
+        int locked = LockedCount();
+        var remaining = Entries.Skip(locked).ToHashSet();
         var tail = (Natural ?? Entries).Where(remaining.Contains);
-        return this with { Entries = [.. Entries.Take(Index + 1), .. tail], Shuffle = false, Natural = null };
+        return this with { Entries = [.. Entries.Take(locked), .. tail], Shuffle = false, Natural = null };
     }
 
     internal ListPlayback Edit(int from, int to)
     {
         if (from < 0 || from >= Entries.Length || from == Index || from == to ||
             to >= Entries.Length || to < -1 || to != -1 && (from < Index || to <= Index)) return this;
+        if (to >= 0 && (Blocks != null || Parts)) return ShiftUnit(from, to);
         var entries = Entries.ToList();
         var item = entries[from];
         entries.RemoveAt(from);
@@ -53,6 +64,7 @@ internal sealed record ListPlayback(string Name, ShelfItem[] Entries, int Index,
     {
         var incoming = selection.Distinct().Where(x => x != Current).ToArray();
         if (incoming.Length == 0 || incoming.Any(x => x.Start.HasValue != Scenes)) return this;
+        if (Blocks != null) return AddUnits(incoming);
         var prior = Entries.Take(Index).Except(incoming).ToArray();
         ShelfItem[] Insert(ShelfItem[] original)
         {
@@ -69,19 +81,18 @@ public partial class Shell
 {
     internal void StartList(SmartList list, bool videosOnly = false)
     {
-        if (list.Criteria.Scope == Section.Bookmarks && !videosOnly)
-        {
-            var clips = list.Criteria.ApplyBookmarks(Db.Items, out _);
-            StartOrder(list.Name, clips.Select(x => ShelfItem.From(x.Movie, x.Mark)));
-        }
-        else StartOrder(list.Name, list.Movies(Db.Items).Select(m => new ShelfItem(m.Key)));
+        var plan = Db.SmartOrder(list, videosOnly);
+        BeginOrder(list.Shuffle ? plan.Mix(false) : plan);
     }
 
     internal void StartOrder(string name, IEnumerable<ShelfItem> entries, int at = 0, bool repeat = false, bool shuffle = false)
     {
         // Freeze the playing order. Live searches may change as soon as playback starts.
         var plan = new ListPlayback(name, entries.Distinct().ToArray(), at - 1, repeat) { Epoch = Db.QueueEpoch };
-        if (shuffle) plan = plan.Mix(false);
+        BeginOrder(shuffle ? plan.Mix(false) : plan);
+    }
+    void BeginOrder(ListPlayback plan)
+    {
         var result = MoveList(plan, 1);
         if (result == AdvanceResult.Finished) Toast("지금 재생할 수 있는 영상이나 장면이 없습니다.");
         if (result == AdvanceResult.Wait) Toast("진행 중인 작업을 마친 뒤 다시 시도하세요.");
@@ -106,11 +117,21 @@ public partial class Shell
                 i = direction > 0 ? 0 : length - 1;
             }
             var item = plan.Entries[i];
-            if (Db.FindMovie(item.Key) is not { } film || film.NeedsFileCheck || film.DetachedFrom != null || !File.Exists(film.FilePath) || !item.Playable(film)) continue;
+            bool Connected(Movie? m) => m != null && !m.NeedsFileCheck && m.DetachedFrom == null && File.Exists(m.FilePath);
+            var film = Db.FindMovie(item.Key);
+            if (!Connected(film))
+            {
+                if (plan.Block(item.Key) is not { Parts: false } versions) continue;
+                film = versions.Keys.Select(Db.FindMovie).FirstOrDefault(Connected);
+                if (film == null) continue;
+                plan = plan.ReplaceVersion(item.Key, film.Key);
+                item = plan.Entries[i];
+            }
+            if (film == null || item.Key != film.Key || !item.Playable(film)) continue;
             var next = plan with { Index = i };
             if (item.Start.HasValue && PlayerWindow is { } current && ReferenceEquals(current.Movie, film)
                 && current.TryNextScene(next)) return AdvanceResult.Moved;
-            OpenMovie(film, start: item.Start ?? (plan.Parts ? tried == 0 ? initial ?? 0 : 0 : Pref.Resume && film.InProgress ? film.Resume : 0), playlist: next);
+            OpenMovie(film, start: item.Start ?? (plan.Parts || plan.Block(item.Key)?.Parts == true ? tried == 0 ? initial ?? 0 : 0 : Pref.Resume && film.InProgress ? film.Resume : 0), playlist: next);
             return PlayerWindow?.PlayingList == next ? AdvanceResult.Moved : AdvanceResult.Cancelled;
         }
         return AdvanceResult.Finished;
@@ -147,9 +168,10 @@ public partial class Viewer
         }
         dueNext = wasEnd = false;
         listRunning = true;
-        previousPosition = null;
+        Trail = new();
         view.Reset();
         ConfigureList(next);
+        countOnPlay = next.Current;
         engine.Paused = false;
         Tell(next.Current.Mark(Movie)?.Name ?? "다음 장면");
         return true;
@@ -164,6 +186,7 @@ public partial class Viewer
         if (plan == null && !fresh && Db.RememberQueue && PlayingList?.Epoch == Db.QueueEpoch)
             Db.DiscardQueue();
         PlayingList = plan;
+        BindParts();
         DrawQueue(selection);
         playlistBar.Children.Clear();
         playlistBar.ShowIf(plan != null);
@@ -179,6 +202,8 @@ public partial class Viewer
         if (fresh && entry.Start.HasValue)
         {
             sceneSession = true;
+            UpdateVersions();
+            countOnPlay = entry;
             clipEnd = entry.Until(Movie);
         }
         playlistBar.Put(IconBtn("playlist", "재생 대기열 열기 / 접기   Q", ToggleQueue, 30, Green).Space(0, 0, 6));
@@ -209,6 +234,7 @@ public partial class Viewer
         if (incoming.Length == 0) { Tell("이미 재생 중인 항목입니다."); return; }
         if (incoming.Any(x => x.Start.HasValue != current.Scenes)) return;
         var updated = current.NextUp(incoming);
+        if (updated == current) { Tell("현재 작품은 정한 순서대로 재생합니다."); return; }
         ConfigureList(updated, updated.Index + 1);
         Tell($"바로 다음에 {incoming.Length:N0}개 추가");
     }

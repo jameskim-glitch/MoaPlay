@@ -54,7 +54,8 @@ public sealed partial class Library
         var order = q with
         {
             Entries = entries, Index = Array.IndexOf(entries, item),
-            Natural = q.Natural?.Select(Map).Distinct().ToArray()
+            Natural = q.Natural?.Select(Map).Distinct().ToArray(),
+            Blocks = q.Blocks?.Select(b => b with { Keys = b.Keys.Select(k => keys.GetValueOrDefault(k, k)).Distinct().ToArray() }).ToArray()
         };
         return snapshot with { Order = order };
     }
@@ -63,6 +64,7 @@ public sealed partial class Library
     {
         DeleteLocal("queue", tx: tx);
         DeleteLocal("queue-cursor", tx: tx);
+        DeleteLocal("merge-queue", tx: tx);
     }
     internal void QueueForgotten() { QueueEpoch++; HasQueue = false; }
     internal void DiscardQueue()

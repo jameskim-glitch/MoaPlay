@@ -72,7 +72,7 @@ public sealed partial class Movie
         get; set;
     }
     [JsonIgnore] public bool OnWatchingList => InProgress && !HiddenFromWatching;
-    [JsonIgnore] public bool HasHistory => FinishedBefore || ExplicitState == WatchState.Completed || Plays > 0 || LastPlayed.HasValue || Resume > 0 || WatchedHere || HiddenFromWatching;
+    [JsonIgnore] public bool HasHistory => FinishedBefore || ExplicitState == WatchState.Completed || Plays > 0 || LastPlayed.HasValue || Resume > 0 || WatchedHere || HiddenFromWatching || Scenes.Any(s => s.Plays > 0);
 
     internal bool CanChangeHistory(WatchChange change) => change switch
     {
@@ -99,6 +99,7 @@ public sealed partial class Movie
         FinishedBefore = false;
         ExplicitState = null;
         Plays = 0;
+        if (Scenes.Any(x => x.Plays != 0)) Bookmarks = Scenes.Select(x => x with { Plays = 0 }).ToArray();
         LastPlayed = null;
         Resume = 0;
         WatchedHere = false;

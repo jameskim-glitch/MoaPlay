@@ -7,8 +7,17 @@ public sealed record SceneMark(double Start, double? End, string Name)
 {
     public string Note { get; init; } = "";
     public int Stars { get; init; }
+    public string Tags { get; init; } = "";
+    public string Actors { get; init; } = "";
+    public int Plays { get; init; }
+    public DateTime? Saved { get; init; }
+    internal string Detail => string.Join("   ·   ", new[] { Stars == 0 ? "" : $"★ {Stars}", Plays == 0 ? "" : $"재생 {Plays:N0}회",
+        Tags == "" ? "" : "#" + string.Join(" #", Times.Names(Tags)), Actors, Note }.Where(s => s != ""));
+    internal string SearchLabel => Name + "\n" + Range + "\n" + Note + "\n" + Tags + "\n" + Actors;
+    internal static string Labels(string input) => string.Join(", ", Times.Names(input).Select(s => Label(s.TrimStart('#'))).Where(s => s != "").Distinct(StringComparer.OrdinalIgnoreCase));
+    internal static bool Clean(string? value) => value != null && value.Length <= 1000 && !value.Any(char.IsControl);
     internal static string Label(string value) => string.Join(" ", value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-    internal bool Valid => Stars is >= 0 and <= 5 && Note != null && Note.Length <= 500 &&
+    internal bool Valid => Clean(Tags) && Clean(Actors) && Plays >= 0 && Stars is >= 0 and <= 5 && Note != null && Note.Length <= 500 &&
         !Note.Any(char.IsControl) && !string.IsNullOrWhiteSpace(Name) && Name.Length <= 100 && Name.All(c => !char.IsControl(c)) &&
         double.IsFinite(Start) && Start >= 0 && Start < 3600000 &&
         (End is not double b || double.IsFinite(b) && b <= 3600000 && b - Start >= .249999);

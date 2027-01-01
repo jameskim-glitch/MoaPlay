@@ -206,6 +206,7 @@ public partial class Shell
             Db.Restore(restored);
             previousScan = null;
             ResetCaptionSelection();
+            ClearVisits();
             Jobs.Clear();
             parent.Close();
             suppress = true;

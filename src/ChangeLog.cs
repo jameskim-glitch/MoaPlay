@@ -49,11 +49,17 @@ internal sealed record SavedTags(Dictionary<string, string> Terms, TagCatalog Ta
 }
 internal sealed record EditBatch(string Id, string Caption, int Count, long Stamp);
 internal sealed record EditRow(string Kind, string Key, string Old, string Current, string Summary);
-internal sealed record EditRetention(int Days);
+internal sealed record EditRetention(int Days)
+{
+    public int Megabytes { get; init; } = 64;
+}
 
 public sealed partial class Library
 {
     internal int ChangeDays { get; private set; } = 30;
+
+    internal int ChangeMegabytes { get; private set; } = 64;
+    internal static readonly int[] ChangeSizes = [8, 32, 64, 128, 256, 0];
 
     void InitChanges()
     {
@@ -66,46 +72,77 @@ public sealed partial class Library
             CREATE INDEX IF NOT EXISTS library_edits_target ON library_edits(target);
             """);
         if (Local<EditRetention>("edit-retention") is { Days: 0 or 1 or 7 or 30 or 90 } retention)
+        {
             ChangeDays = retention.Days;
+            if (ChangeSizes.Contains(retention.Megabytes)) ChangeMegabytes = retention.Megabytes;
+        }
         UpdateWorkspace(tx => TrimChanges(tx, ChangeDays));
     }
 
     static string Encode<T>(T data) => JsonSerializer.Serialize(data);
     static T Decode<T>(string data) => JsonSerializer.Deserialize<T>(data) ?? throw new InvalidDataException("변경 내역이 손상됐습니다.");
 
-    void TrimChanges(SqliteTransaction tx, int days)
+    const string PayloadBytes = """
+        length(CAST(old AS BLOB)) + length(CAST(current AS BLOB)) + length(CAST(summary AS BLOB)) +
+        length(CAST(caption AS BLOB)) + length(batch) + length(target) + length(kind) + 8
+        """;
+    internal long ChangeBytes()
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT COALESCE(sum(" + PayloadBytes + "),0) FROM library_edits";
+        return (long)cmd.ExecuteScalar()!;
+    }
+
+    void TrimChanges(SqliteTransaction tx, int days, int? size = null)
     {
         using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = """
+        // Remove entire batches. The most recent operation is always undoable
+        // even when it alone exceeds the byte budget, unless recording is off.
+        cmd.CommandText = $"""
             DELETE FROM library_edits WHERE batch IN (
                 SELECT batch FROM library_edits GROUP BY batch HAVING max(stamp)<$cut
             );
+            WITH costs AS (
+                SELECT batch, max(stamp) AS t, max(rowid) AS lastrow, sum({PayloadBytes}) AS bytes
+                FROM library_edits GROUP BY batch
+            ), ranked AS (
+                SELECT batch, row_number() OVER recent AS n, sum(bytes) OVER recent AS used
+                FROM costs WINDOW recent AS (ORDER BY t DESC,lastrow DESC)
+            )
             DELETE FROM library_edits WHERE batch IN (
-                SELECT batch FROM library_edits GROUP BY batch ORDER BY max(stamp) DESC LIMIT -1 OFFSET 100
+                SELECT batch FROM ranked WHERE n>100 OR (n>1 AND $cap>0 AND used>$cap)
             );
+            DELETE FROM workspace_data WHERE area='merge-queue' AND name NOT IN (SELECT batch FROM library_edits);
             """;
+        cmd.Parameters.AddWithValue("$cap", (long)(size ?? ChangeMegabytes) * 1024 * 1024);
         cmd.Parameters.AddWithValue("$cut", days == 0 ? long.MaxValue : DateTime.UtcNow.AddDays(-days).Ticks);
         cmd.ExecuteNonQuery();
     }
 
-    internal void KeepChanges(int days)
+    internal void KeepChanges(int days, int? megabytes = null)
     {
+        int cap = megabytes ?? ChangeMegabytes;
+        if (!ChangeSizes.Contains(cap)) throw new ArgumentOutOfRangeException(nameof(megabytes));
         if (days is not (0 or 1 or 7 or 30 or 90)) throw new ArgumentOutOfRangeException(nameof(days));
         UpdateWorkspace(tx =>
         {
-            PutLocal("edit-retention", new EditRetention(days), tx: tx);
-            TrimChanges(tx, days);
+            PutLocal("edit-retention", new EditRetention(days) { Megabytes = cap }, tx: tx);
+            TrimChanges(tx, days, cap);
         });
         ChangeDays = days;
+        ChangeMegabytes = cap;
     }
 
-    internal void PurgeChanges() => Run("DELETE FROM library_edits");
+    internal void PurgeChanges() => Run("DELETE FROM library_edits; DELETE FROM workspace_data WHERE area='merge-queue'");
     void ForgetChanges(string key, SqliteTransaction tx)
     {
         using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "DELETE FROM library_edits WHERE batch IN (SELECT batch FROM library_edits WHERE target=$k)";
+        cmd.CommandText = """
+            DELETE FROM workspace_data WHERE area='merge-queue' AND name IN (SELECT batch FROM library_edits WHERE target=$k);
+            DELETE FROM library_edits WHERE batch IN (SELECT batch FROM library_edits WHERE target=$k);
+            """;
         cmd.Parameters.AddWithValue("$k", key);
         cmd.ExecuteNonQuery();
     }
@@ -150,7 +187,7 @@ public sealed partial class Library
     {
         UpdateWorkspace(tx => TrimChanges(tx, ChangeDays));
         using var cmd = db.CreateCommand();
-        cmd.CommandText = "SELECT batch,caption,count(*),max(stamp) FROM library_edits GROUP BY batch ORDER BY max(stamp) DESC";
+        cmd.CommandText = "SELECT batch,caption,count(*),max(stamp) FROM library_edits GROUP BY batch ORDER BY max(stamp) DESC,max(rowid) DESC";
         using var reader = cmd.ExecuteReader();
         List<EditBatch> all = [];
         while (reader.Read()) all.Add(new(reader.GetString(0), reader.GetString(1), reader.GetInt32(2), reader.GetInt64(3)));
@@ -183,10 +220,11 @@ public sealed partial class Library
         cmd.ExecuteNonQuery();
     }
 
-    internal void UndoBatch(EditBatch batch)
+    internal void UndoBatch(EditBatch batch, System.Windows.Window? owner = null)
     {
         if (!ChangeBatches().Contains(batch)) throw new InvalidOperationException("내역이 변경되었거나 보관 기간이 지났습니다.");
         var edits = ChangeRows(batch);
+        if (edits.Any(e => e.Kind == "merge")) { UndoRegistrationMerge(batch, edits, owner); return; }
         var actions = new List<Action>();
         var pending = PendingCaptions().Select(x => x.Key).ToHashSet();
         void Expect<T>(EditRow row, T value)
@@ -197,8 +235,25 @@ public sealed partial class Library
         // All writes stay inside a single transaction. Publish to live objects
         // only after every compare-and-swap check and the commit have succeeded.
         using var tx = db.BeginTransaction();
+        var membership = edits.Where(r => r.Kind == "rule-shelf").Select(row => Decode<AddedMembers>(row.Current)).ToDictionary(s => s.Id);
+        if (membership.Count > 0)
+        {
+            var shelves = new List<LibraryShelf>();
+            foreach (var shelf in Settings.Shelves)
+            {
+                if (!membership.Remove(shelf.Id, out var added)) { shelves.Add(shelf); continue; }
+                var keys = added.Keys.ToHashSet();
+                if (shelf.Scenes || shelf.Name != added.Name || shelf.Items.Count(i => keys.Contains(i.Key)) != keys.Count)
+                    throw new InvalidDataException("분류된 컬렉션 항목이 바뀌었습니다.");
+                shelves.Add(shelf with { Items = shelf.Items.Where(i => !keys.Contains(i.Key)).ToArray() });
+            }
+            if (membership.Count > 0) throw new InvalidDataException("컬렉션이 삭제되어 되돌릴 수 없습니다.");
+            StageSettings(tx, p => p.Shelves = shelves);
+            actions.Add(() => Settings.Shelves = shelves);
+        }
         foreach (var row in edits)
         {
+            if (row.Kind == "rule-shelf") continue;
             if (row.Kind == "people")
             {
                 Expect(row, SavedActors.Read(Book));
@@ -232,6 +287,10 @@ public sealed partial class Library
             Action<Movie> revert;
             switch (row.Kind)
             {
+                case "scene-labels":
+                    Expect(row, SavedLabels.Read(item));
+                    revert = Decode<SavedLabels>(row.Old).Put;
+                    break;
                 case "names":
                     Expect(row, SavedNames.Read(item));
                     revert = Decode<SavedNames>(row.Old).Put;

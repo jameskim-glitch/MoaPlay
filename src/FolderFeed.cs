@@ -2,6 +2,8 @@ namespace MoaPlay;
 
 internal sealed record FolderPolicy(string[] Roots, string[] Excluded)
 {
+    public int Minutes { get; init; } = 10;
+    internal static readonly int[] Intervals = [5, 10, 30, 60, 180, 360, 720, 1440];
     internal static readonly FolderPolicy Off = new([], []);
     internal bool Watches(string path) => Roots.Any(root => Below(path, root)) && !Excluded.Any(x => Below(path, x));
     internal static bool Below(string path, string root) =>
@@ -11,19 +13,26 @@ internal sealed record FolderPolicy(string[] Roots, string[] Excluded)
         var paths = registered.Select(Library.FolderName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var roots = Roots.Where(paths.Contains).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(r => r.Length).ToArray();
         var exclude = Excluded.Where(e => roots.Any(r => Below(e, r))).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        return new(roots, exclude);
+        return new(roots, exclude) { Minutes = Intervals.Contains(Minutes) ? Minutes : 10 };
     }
 
     internal FolderPolicy Remap(IEnumerable<FolderMove> changes)
     {
         var ordered = changes.OrderByDescending(x => x.Old.Length).ToArray();
         string Move(string path) => ordered.FirstOrDefault(m => Below(path, m.Old)) is { } m ? m.Target + path[m.Old.Length..] : path;
-        return new(Roots.Select(Move).ToArray(), Excluded.Select(Move).ToArray());
+        return this with { Roots = Roots.Select(Move).ToArray(), Excluded = Excluded.Select(Move).ToArray() };
     }
 }
 
 internal sealed record FolderFile(string Key, string PathName, long Bytes, long Stamp, string? Sample, bool Lost, string[] Tracks, bool Held = false);
-internal sealed record FolderDelta(List<Movie> Ready, List<FolderFile> Missing, bool Retry, int Skipped);
+internal sealed record FolderStatus(string Root, DateTime? LastCheck, DateTime? LastFull, bool Online, int Directories, int Files);
+internal sealed record FolderDelta(List<Movie> Ready, List<FolderFile> Missing, bool Retry, int Skipped)
+{
+    internal bool Full { get; init; }
+    internal int FoldersRead { get; init; }
+    internal int HeadersRead { get; init; }
+    internal FolderStatus[] Status { get; init; } = [];
+}
 internal sealed class FolderFeed(FolderPolicy policy) : IDisposable
 {
     static readonly StringComparer Same = StringComparer.OrdinalIgnoreCase;
@@ -33,6 +42,13 @@ internal sealed class FolderFeed(FolderPolicy policy) : IDisposable
     readonly CancellationTokenSource stop = new();
     readonly object gate = new();
     long dirty = 1, nextCheck;
+    long reconnectDue = long.MaxValue;
+    readonly Dictionary<string, int> index = new(Same);
+    readonly Dictionary<string, FolderStatus> rootsState = new(Same);
+    internal void Seed(IEnumerable<FolderStatus> previous)
+    {
+        foreach (var row in previous.Where(r => policy.Roots.Contains(r.Root, Same))) rootsState[row.Root] = row;
+    }
     int repairs;
     volatile bool disposed;
     HashSet<string> signaled = new(Same);
@@ -44,11 +60,22 @@ internal sealed class FolderFeed(FolderPolicy policy) : IDisposable
         get
         {
             long at = Volatile.Read(ref dirty);
-            return !disposed && (at > 0 ? Environment.TickCount64 >= at : Environment.TickCount64 >= nextCheck);
+            long now = Environment.TickCount64;
+            return !disposed && (at > 0 && now >= at || now >= Volatile.Read(ref nextCheck) || now >= Volatile.Read(ref reconnectDue));
         }
     }
     internal void Request(int wait = 1600) => Interlocked.Exchange(ref dirty, Environment.TickCount64 + wait);
 
+    internal void Signal(string path)
+    {
+        if (!policy.Watches(path)) return;
+        if (Path.GetFileName(path).StartsWith(".moaplay-", StringComparison.OrdinalIgnoreCase) &&
+            Same.Equals(Path.GetExtension(path), ".tmp")) return;
+        MarkFile(path);
+        Request();
+    }
+
+    internal void FullCheck() { Volatile.Write(ref nextCheck, 0); Request(0); }
     void MarkFile(string path)
     {
         // A writer may preserve both the size and the modification time.
@@ -99,11 +126,8 @@ internal sealed class FolderFeed(FolderPolicy policy) : IDisposable
                     bool movie = Scanner.Video(e.FullPath);
                     if (e.ChangeType == WatcherChangeTypes.Changed && !movie &&
                         !subtitles.Contains(Path.GetExtension(e.FullPath))) return;
-                    if (policy.Watches(e.FullPath) || e is RenamedEventArgs old && policy.Watches(old.OldFullPath))
-                    {
-                        if (movie) MarkFile(e.FullPath);
-                        Request();
-                    }
+                    if (e is RenamedEventArgs old) Signal(old.OldFullPath);
+                    Signal(e.FullPath);
                 }
                 w.Created += Notify;
                 w.Changed += Notify;
@@ -121,13 +145,25 @@ internal sealed class FolderFeed(FolderPolicy policy) : IDisposable
             finally { w?.Dispose(); }
         }
         lock (gate)
-            nextCheck = Environment.TickCount64 + (policy.Roots.Any(r => !watchers.Any(w => FolderPolicy.Below(r, w.Path))) ? 30000 : 600000);
+            reconnectDue = policy.Roots.Any(r => !watchers.Any(w => FolderPolicy.Below(r, w.Path))) ?
+                Environment.TickCount64 + 30000 : long.MaxValue;
     }
 
-    internal async Task<FolderDelta> Read(FolderFile[] existing, CancellationToken ct)
+    internal async Task<FolderDelta> Read(FolderFile[] existing, CancellationToken ct, string[]? visible = null, bool playing = false)
     {
         Interlocked.Exchange(ref dirty, 0);
-        Attach();
+        bool full = Environment.TickCount64 >= Volatile.Read(ref nextCheck) || Volatile.Read(ref repairs) != 0;
+        if (full) Volatile.Write(ref nextCheck, Environment.TickCount64 + 60000L * policy.Minutes);
+        if (full || Environment.TickCount64 >= Volatile.Read(ref reconnectDue))
+        {
+            Attach();
+            // A disconnected drive must not force a walk of all available roots every 30 seconds.
+            if (!full && policy.Roots.Any(root => rootsState.GetValueOrDefault(root)?.Online != Directory.Exists(root))) full = true;
+            if (!full && !Due && dirty == 0)
+            {
+                lock (gate) if (!verifyAll && signaled.Count == 0) return new([], [], false, 0);
+            }
+        }
         ct.ThrowIfCancellationRequested();
         HashSet<string> touched;
         bool verify;
@@ -138,8 +174,17 @@ internal sealed class FolderFeed(FolderPolicy policy) : IDisposable
             verify = verifyAll;
             verifyAll = false;
         }
-        var old = existing.ToDictionary(x => x.PathName, Same);
-        var paths = new Stack<string>(policy.Roots.Where(Directory.Exists));
+        // Resolve directory renames off the watcher thread. An editor's temporary
+        // sidecar is a file event, not evidence that a subtree has moved.
+        full |= verify || touched.Count == 0 || touched.Any(p => index.ContainsKey(p) ||
+            !Scanner.Video(p) && !subtitles.Contains(Path.GetExtension(p)) && Directory.Exists(p));
+        var parents = touched.Select(Path.GetDirectoryName).OfType<string>().Where(policy.Watches).ToHashSet(Same);
+        if (!full && parents.Any(p => !Directory.Exists(p))) full = true;
+        var old = existing.Where(x => full || parents.Contains(Path.GetDirectoryName(x.PathName) ?? "")).ToDictionary(x => x.PathName, Same);
+        var paths = new Stack<string>(full ? policy.Roots.Where(Directory.Exists) : parents);
+        if (full) index.Clear();
+        int probes = 0;
+        var priority = (visible ?? []).ToHashSet(Same);
         var seen = new HashSet<string>(Same);
         var connected = new HashSet<string>(Same);
         var unreadable = new HashSet<string>(Same);
@@ -158,13 +203,15 @@ internal sealed class FolderFeed(FolderPolicy policy) : IDisposable
                     IgnoreInaccessible = false, RecurseSubdirectories = false, AttributesToSkip = Skip
                 }).ToArray();
                 connected.Add(dir);
+                index[dir] = 0;
                 var sidecars = new FolderIndex();
                 bool anySubs = list.Any(f => subtitles.Contains(f.Extension));
                 foreach (var info in list)
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (info is DirectoryInfo child) { paths.Push(child.FullName); continue; }
+                    if (info is DirectoryInfo child) { if (full) paths.Push(child.FullName); continue; }
                     if (info is not FileInfo f || !Scanner.Video(f.Name) || !files.Add(f.FullName)) continue;
+                    index[dir]++;
                     if (f.Length == 0) { skipped++; continue; }
                     var before = old.GetValueOrDefault(f.FullName);
                     if (before?.Held == true) continue;
@@ -185,17 +232,43 @@ internal sealed class FolderFeed(FolderPolicy policy) : IDisposable
         }
 
         // An unavailable drive or an unreadable directory is not a deletion.
-        var roots = policy.Roots.Where(connected.Contains).ToArray();
+        var roots = full ? policy.Roots.Where(connected.Contains).ToArray() : connected.ToArray();
+        var status = new List<FolderStatus>();
+        var now = DateTime.UtcNow;
+        foreach (var root in policy.Roots)
+        {
+            bool online = full ? connected.Contains(root) : rootsState.GetValueOrDefault(root)?.Online == true;
+            if (full || connected.Any(dir => FolderPolicy.Below(dir, root)))
+            {
+                var previous = rootsState.GetValueOrDefault(root);
+                var known = index.Where(p => FolderPolicy.Below(p.Key, root)).ToArray();
+                rootsState[root] = new(root, online ? now : previous?.LastCheck, online && full ? now : previous?.LastFull, online,
+                    online ? known.Length : previous?.Directories ?? 0, online ? known.Sum(p => p.Value) : previous?.Files ?? 0);
+            }
+            if (rootsState.TryGetValue(root, out var state)) status.Add(state);
+        }
+        if (status.Any(s => !s.Online))
+        {
+            reconnectDue = Environment.TickCount64 + 30000;
+            // Replacing a removable root can leave an old watcher attached to the old handle.
+            FileSystemWatcher[] orphan;
+            lock (gate)
+            {
+                orphan = watchers.Where(w => status.Any(s => !s.Online && Same.Equals(s.Root, w.Path))).ToArray();
+                foreach (var watcher in orphan) watchers.Remove(watcher);
+            }
+            foreach (var watcher in orphan) watcher.Dispose();
+        }
         var missing = old.Values.Where(x => !files.Contains(x.PathName) && policy.Watches(x.PathName) &&
             roots.Any(r => FolderPolicy.Below(x.PathName, r)) && !unreadable.Any(d => FolderPolicy.Below(x.PathName, d)) &&
             !File.Exists(x.PathName)).ToList();
         var ready = new List<Movie>();
-        var index = new FolderIndex();
+        var sidecarIndex = new FolderIndex();
         if (candidates.Count > 0) await Task.Delay(1750, ct).ConfigureAwait(false);
-        foreach (var (file, bytes, stamp, tracks, check) in candidates)
+        foreach (var (file, bytes, stamp, tracks, check) in candidates.OrderByDescending(x => priority.Contains(x.Info.FullName)))
         {
             ct.ThrowIfCancellationRequested();
-            if (ready.Count >= 80) { retry = true; if (touched.Contains(file.FullName) || verify) MarkFile(file.FullName); continue; }
+            if (ready.Count >= (playing ? 6 : 80)) { retry = true; MarkFile(file.FullName); continue; }
             try
             {
                 file.Refresh();
@@ -207,10 +280,12 @@ internal sealed class FolderFeed(FolderPolicy policy) : IDisposable
                     using var sub = new FileStream(track.File, FileMode.Open, FileAccess.Read, FileShare.Read);
                     if (sub.Length == 0) throw new IOException();
                 }
-                Movie? m = Scanner.Collect([file.FullName], ct, index: index).Movies.SingleOrDefault();
+                Movie? m = Scanner.Collect([file.FullName], ct, index: sidecarIndex).Movies.SingleOrDefault();
                 if (m?.FileSample == null) { retry = true; MarkFile(file.FullName); continue; }
                 if (check)
                 {
+                    if (playing) await Task.Delay(320, ct).ConfigureAwait(false);
+                    probes++;
                     var data = await Media.Probe(m.FilePath, ct).ConfigureAwait(false);
                     if (data.Width <= 0 || data.Height <= 0 || data.Duration <= 0) { skipped++; continue; }
                     m.Width = data.Width;
@@ -223,7 +298,7 @@ internal sealed class FolderFeed(FolderPolicy policy) : IDisposable
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { skipped++; }
             catch (Exception e) when (e is UnauthorizedAccessException or ArgumentException or InvalidDataException or System.Text.Json.JsonException) { skipped++; }
         }
-        return new(ready, missing, retry, skipped);
+        return new(ready, missing, retry, skipped) { Full = full, FoldersRead = connected.Count, HeadersRead = probes, Status = [..status] };
     }
 
     public void Dispose()

@@ -12,12 +12,32 @@ public sealed partial class Library
     internal void SaveFolderPolicy(FolderPolicy requested)
     {
         var enabled = requested.For(Settings.Folders);
-        PutLocal("folder-detection", enabled);
+        var retained = FolderStats().Where(row => enabled.Roots.Contains(row.Root, StringComparer.OrdinalIgnoreCase)).ToArray();
+        UpdateWorkspace(tx =>
+        {
+            PutLocal("folder-detection", enabled, tx: tx);
+            if (retained.Length == 0) DeleteLocal("folder-status", tx: tx);
+            else PutLocal("folder-status", retained, tx: tx);
+        });
         LocalFolders = enabled;
     }
-    internal FolderFile[] WatchSnapshot() => Items.Where(m => m.DetachedFrom == null).Select(m =>
-        new FolderFile(m.Key, m.FilePath, m.Size, m.Stamp, m.FileSample, m.Unavailable && !m.NeedsFileCheck,
-            m.Tracks.Select(t => t.File).ToArray(), m.NeedsFileCheck)).ToArray();
+    internal FolderStatus[] FolderStats() => (Local<FolderStatus[]>("folder-status") ?? [])
+        .Where(row => LocalFolders.Roots.Contains(row.Root, StringComparer.OrdinalIgnoreCase)).ToArray();
+    readonly Dictionary<string, FolderFile> fileIndex = [];
+    internal FolderFile[] WatchSnapshot()
+    {
+        if (fileIndex.Count > Items.Count + 1024) fileIndex.Clear();
+        FolderFile Snapshot(Movie m)
+        {
+            bool lost = m.Unavailable && !m.NeedsFileCheck;
+            if (fileIndex.TryGetValue(m.Key, out var known) && known.PathName == m.FilePath && known.Stamp == m.Stamp &&
+                known.Bytes == m.Size && known.Sample == m.FileSample && known.Lost == lost && known.Held == m.NeedsFileCheck &&
+                known.Tracks.Length == m.Tracks.Count && (known.Tracks.Length == 0 || known.Tracks.SequenceEqual(m.Tracks.Select(t => t.File)))) return known;
+            return fileIndex[m.Key] = new(m.Key, m.FilePath, m.Size, m.Stamp, m.FileSample, lost,
+                m.Tracks.Select(t => t.File).ToArray(), m.NeedsFileCheck);
+        }
+        return Items.Where(m => m.DetachedFrom == null).Select(Snapshot).ToArray();
+    }
 }
 
 public partial class Shell
@@ -37,6 +57,7 @@ public partial class Shell
         var policy = Db.LocalFolders.For(Pref.Folders);
         if (policy.Roots.Length == 0) { folderReport = ""; return; }
         folderFeed = new(policy);
+        folderFeed.Seed(Db.FolderStats());
         folderTick.Start();
     }
 
@@ -52,18 +73,25 @@ public partial class Shell
         {
             var ct = feed.Token;
             var before = Db.WatchSnapshot();
-            var delta = await Task.Run(() => feed.Read(before, ct), ct);
+            var visible = CardItems.Skip(page * PageSize).Take(PageSize).Select(m => m.FilePath)
+                .Concat(VisibleBookmarks.Skip(page * PageSize).Take(PageSize).Select(x => x.Movie.FilePath)).ToArray();
+            bool playing = PlayerWindow?.engine is { Loaded: true, Paused: false };
+            var delta = await Task.Run(() => feed.Read(before, ct, visible, playing), ct);
+            if (feed == folderFeed && !ct.IsCancellationRequested && !closing) await PrimeRuleHeaders(delta.Ready, ct);
             if (feed != folderFeed || ct.IsCancellationRequested || closing) return;
             if (DelayImport || before.Length != Db.Items.Count(m => m.DetachedFrom == null) ||
                 before.Any(x => Db.FindMovie(x.Key) is not { } m || m.FilePath != x.PathName || m.Stamp != x.Stamp || m.Size != x.Bytes || m.NeedsFileCheck != x.Held))
             {
-                feed.Request();
+                feed.FullCheck();
                 return;
             }
-            if (delta.Retry) feed.Request(6000);
+            if (delta.Status.Length != 0) Db.PutLocal("folder-status", delta.Status);
+            if (delta.Retry) feed.Request(playing ? 12000 : 6000);
             if (delta.Ready.Count == 0 && delta.Missing.All(x => Db.FindMovie(x.Key)?.Unavailable != false))
             {
-                folderReport = delta.Skipped > 0 ? $"확인을 기다리는 파일 {delta.Skipped:N0}개" : "변경 사항을 확인했습니다.";
+                if (delta.FoldersRead != 0 || delta.Skipped != 0)
+                    folderReport = (delta.Full ? "전체 점검" : "변경 폴더 점검") + $"   ·   폴더 {delta.FoldersRead:N0}개   ·   영상 분석 {delta.HeadersRead:N0}개" +
+                        (delta.Skipped > 0 ? $"   ·   확인 대기 {delta.Skipped:N0}개" : "");
                 return;
             }
             ApplyFolderDelta(delta);
@@ -148,12 +176,24 @@ public partial class Shell
         w.Body.Put(Head("자동으로 확인할 등록 폴더", 16));
         w.Body.Put(Txt("모아플레이가 실행 중일 때만 작동합니다. 앱을 다시 열면 빠진 파일도 확인합니다. 복사가 끝난 영상과 외부 자막을 연결하고 원본 파일은 변경하지 않습니다.", 13, Soft, false, true).Space(0, 9));
         if (Pref.Folders.Count == 0) w.Body.Put(Txt("라이브러리에서 먼저 폴더를 추가하세요.", 13, Amber).Space(0, 13));
+        var previous = Db.FolderStats();
         foreach (var path in Pref.Folders)
         {
             var line = w.Body.Put(Check("", roots.Contains(path)).Space(0, 12));
             line.Content = Txt(path, 13.5, White, false, true).Hint(path);
+            if (previous.FirstOrDefault(p => p.Root.Equals(path, StringComparison.OrdinalIgnoreCase)) is { } record)
+            {
+                string full = record.LastFull?.ToLocalTime().ToString("MM/dd HH:mm") ?? "대기 중";
+                string last = record.LastCheck?.ToLocalTime().ToString("MM/dd HH:mm") ?? "없음";
+                w.Body.Put(Txt((record.Online ? "연결됨" : "다시 연결 대기") + $"   ·   영상 {record.Files:N0}개   ·   최근 확인 {last}   ·   전체 {full}",
+                    12.5, record.Online ? Soft : Amber, false, true).Space(26, 4));
+            }
             line.Click += (_, _) => { if (line.IsChecked == true) roots.Add(path); else roots.Remove(path); };
         }
+        var interval = Combo(["5분", "10분", "30분", "1시간", "3시간", "6시간", "12시간", "24시간"],
+            Array.IndexOf(FolderPolicy.Intervals, Db.LocalFolders.Minutes));
+        w.Body.Put(Field("누락 확인을 위한 전체 점검 주기", interval).Space(0, 16));
+        w.Body.Put(Txt("평소에는 변경된 폴더만 읽습니다. 재생 중에는 작업량을 줄이며 연결이 끊긴 저장소는 30초 간격으로 다시 확인합니다.", 12.5, Soft, false, true).Space(0, 8));
         var head = w.Body.Put(GridOf("* a").Space(0, 22, 0, 10));
         head.Put(Txt("자동 감지에서 제외할 하위 폴더", 14, Green, true));
         var rows = w.Body.Put(Col());
@@ -185,7 +225,7 @@ public partial class Shell
         w.Option("취소");
         w.Option("감지 설정 저장", () =>
         {
-            Db.SaveFolderPolicy(new([..roots], [..exclude]));
+            Db.SaveFolderPolicy(new([..roots], [..exclude]) { Minutes = FolderPolicy.Intervals[interval.SelectedIndex] });
             ResetFolderFeed();
             w.Finish();
         }, true);

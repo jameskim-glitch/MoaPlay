@@ -89,6 +89,46 @@ public partial class App : Application
                 UiAudit.FoldersRun(this);
                 return;
             }
+            if (e.Args.Contains("--works-check"))
+            {
+                UiAudit.WorksRun(this);
+                return;
+            }
+            if (e.Args.Contains("--ribbon-check"))
+            {
+                UiAudit.RibbonRun(this);
+                return;
+            }
+            if (e.Args.Contains("--visits-check"))
+            {
+                UiAudit.VisitsRun(this);
+                return;
+            }
+            if (e.Args.Contains("--rules-check"))
+            {
+                UiAudit.RulesRun(this);
+                return;
+            }
+            if (e.Args.Contains("--delta-check"))
+            {
+                UiAudit.DeltaRun(this);
+                return;
+            }
+            if (e.Args.Contains("--health-check"))
+            {
+                UiAudit.HealthRun(this);
+                return;
+            }
+            if (e.Args.Contains("--restore-check"))
+            {
+                UiAudit.RestoreRun(this);
+                return;
+            }
+            if (e.Args.Contains("--split-check"))
+            {
+                UiAudit.SplitRun(this);
+                return;
+            }
             if (e.Args.Contains("--groups-check"))
             {
                 UiAudit.GroupsRun(this);

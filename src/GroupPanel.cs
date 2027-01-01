@@ -10,6 +10,12 @@ public partial class Shell
     {
         if (FoldCards && Db.GroupFor(movie.Key) is { Parts: true } set)
         {
+            if (activeSmart != null)
+            {
+                var allowed = VisibleItems.Select(m => m.Key).ToHashSet();
+                var keys = set.Keys.Where(allowed.Contains).ToArray();
+                set = set with { Keys = keys };
+            }
             if (point.HasValue) PlayParts(set, Array.IndexOf(set.Keys, movie.Key), point.Value);
             else PlayParts(set);
             return;
@@ -25,7 +31,7 @@ public partial class Shell
         int index = first ?? (Pref.Resume ? progress.Part : 0);
         if (index < 0 || index >= files.Length) return;
         var plan = new ListPlayback(set.Name, files.Select(m => new ShelfItem(m.Key)).ToArray(), index - 1)
-            { Parts = true, Epoch = Db.QueueEpoch };
+            { Parts = true, Blocks = [new(set.Keys, true)], Epoch = Db.QueueEpoch };
         double start = offset ?? (first == null && Pref.Resume ? progress.Offset : 0);
         var result = MoveList(plan, 1, initial: start);
         if (result == AdvanceResult.Wait) Toast("진행 중인 작업을 마친 뒤 다시 시도하세요.");

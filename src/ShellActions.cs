@@ -50,6 +50,7 @@ public partial class Shell
             var progress = new Progress<string>(s => { if (!ct.IsCancellationRequested && importing != null) jobInfo.Text = s; });
             var previous = Db.Items.Select(m => (m.Key, m.FilePath)).ToArray();
             var result = await Task.Run(() => Scanner.Collect(paths, ct, progress), ct);
+            await PrimeRuleHeaders(result.Movies, ct);
             var missing = rescan ? await Task.Run(() => previous.Where(x => !File.Exists(x.FilePath)).Select(x => x.Key).ToHashSet(), ct) : null;
             ct.ThrowIfCancellationRequested();
             foreach (var path in paths.Where(Directory.Exists))
@@ -134,7 +135,7 @@ public partial class Shell
         catch (Exception ex) { Sheet.Info(this, "영상 연결", ex.Message); return false; }
     }
     internal void OpenMovie(Movie movie, bool captions = false, double? start = null, bool scenes = false, SceneMark? bookmark = null,
-        ListPlayback? playlist = null)
+        ListPlayback? playlist = null, PlayerTransfer? transfer = null)
     {
         if (closing || HasPrompt || MaintenanceActive || RestartRequired || PendingInstall != null || switchingPlayer) return;
         if (!ReferenceEquals(Db.FindMovie(movie.Key), movie))
@@ -186,7 +187,7 @@ public partial class Shell
             t.StopPreview();
         foreach (var t in Tiles.Children.OfType<BookmarkTile>())
             t.Frame.CancelPending();
-        ShowPlayback(movie, captions, start, scenes, bookmark, playlist);
+        ShowPlayback(movie, captions, start, scenes, bookmark, playlist, transfer);
     }
     internal void More(Movie movie)
     {
@@ -325,9 +326,10 @@ public partial class Shell
         w.Body.Put(Txt("작품은 상품 번호로, 프로필은 배우 번호로 FANZA에서 조회합니다. 파일명·경로, 영상과 직접 입력한 이름은 보내지 않습니다.", 13, Soft, false, true).Space(0, 10));
         w.Body.Put(Rule().Space(0, 21, 0, 17));
         w.Body.Put(ActionBtn("history", "최근 변경 내역과 실행 취소", () => ShowChanges(w), "active", 36).Space(0, 0, 0, 14));
-        var backupRow = w.Body.Put(GridOf("* a"));
+        var backupRow = w.Body.Put(GridOf("* a a"));
         backupRow.Put(Txt("백업 및 복원", 14, Green, true));
-        backupRow.Put(Btn("자동 백업 설정", () => AutomaticBackupOptions(w), "active", null, 32), 1);
+        backupRow.Put(Btn("백업 비교·선택 복원", () => ChooseRestore(w), "active", null, 32).Space(0, 0, 6), 1);
+        backupRow.Put(Btn("자동 백업 설정", () => AutomaticBackupOptions(w), "active", null, 32), 2);
         w.Body.Put(Txt("백업에 작품 정보, 북마크와 구간, 배우 프로필과 활동명 연결, 이미지와 앱에서 만든 자막을 포함합니다. 영상 원본과 외부 파일은 직접 보관하세요.", 13, Soft, false, true).Space(0, 10));
         w.Body.Put(Row(ActionBtn("download", "백업 저장", () => SaveBackup(w)).Space(0, 0, 6), ActionBtn("refresh", "백업 복원", () => RestoreBackup(w)).Space(0, 0, 6), ActionBtn("folder", "데이터 폴더", () => Reveal(Paths.Root))).Space(0, 13));
         var footer = w.Body.Put(GridOf("* a").Space(0, 16));
@@ -398,6 +400,7 @@ public partial class Shell
             settings.Close();
             previousScan = null;
             ResetCaptionSelection();
+            ClearVisits();
             if (!RestartRequired)
             {
                 Jobs.Clear();

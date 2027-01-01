@@ -96,6 +96,8 @@ public sealed partial class Library
             dest.HiddenGenres = other.HiddenGenres;
         }
         dest.Edited |= other.Edited;
+        if (other.AppliedRules != null)
+            dest.AppliedRules = (dest.AppliedRules ?? []).Concat(other.AppliedRules).Distinct().ToArray();
         dest.Actors = dest.Actors.Concat(other.Actors).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         dest.Tags = dest.Tags.Concat(other.Tags).Distinct(GenreTerms.TagEquality).ToArray();
         dest.Aliases = dest.Aliases.Concat(other.Aliases).GroupBy(x => x.Key)
@@ -118,7 +120,17 @@ public sealed partial class Library
         {
             int i = marks.FindIndex(x => x.SameRange(mark));
             if (i < 0) marks.Add(mark);
-            else if (preferOther) marks[i] = mark;
+            else
+            {
+                var existing = marks[i];
+                var chosen = preferOther ? mark : existing;
+                marks[i] = chosen with
+                {
+                    Tags = SceneMark.Labels(existing.Tags + ", " + mark.Tags),
+                    Actors = SceneMark.Labels(existing.Actors + ", " + mark.Actors),
+                    Plays = (int)Math.Min(int.MaxValue, (long)existing.Plays + mark.Plays)
+                };
+            }
         }
         dest.Bookmarks = marks.Count == 0 ? null : marks.OrderBy(m => m.Start).ThenBy(m => m.End).ToArray();
         dest.AutoChapters ??= other.AutoChapters;

@@ -60,7 +60,7 @@ public partial class Shell
         return PlayerWindow == null;
     }
 
-    void ShowPlayback(Movie movie, bool captions, double? start, bool scenes, SceneMark? bookmark, ListPlayback? playlist)
+    void ShowPlayback(Movie movie, bool captions, double? start, bool scenes, SceneMark? bookmark, ListPlayback? playlist, PlayerTransfer? transfer)
     {
         switchingPlayer = true;
         try
@@ -73,10 +73,14 @@ public partial class Shell
                 return;
             }
             bool showQueue = playlist != null && PlayerWindow?.QueueOpen == true;
-            var pose = playlist != null ? PlayerWindow?.SnapshotPlayer() : null;
+            var pose = playlist != null || transfer != null ? PlayerWindow?.SnapshotPlayer() : null;
+            if (transfer == null && playlist != null && PlayerWindow is { } previous &&
+                previous.Movie != movie && previous.PartsMap?.Any(p => p.Movie == movie) == true)
+                transfer = new(previous.Trail, false);
             if (!ClosePlayback()) return;
             if (closing || !ReferenceEquals(Db.FindMovie(movie.Key), movie)) return;
             var player = new Viewer(this, movie, captions, start, scenes, bookmark);
+            if (transfer != null) player.TakeTransfer(transfer);
             player.ConfigureList(playlist);
             player.PrepareEnvironment(pose, captions || scenes);
             PlayerWindow = player;

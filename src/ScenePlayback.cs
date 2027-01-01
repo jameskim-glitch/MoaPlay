@@ -87,6 +87,7 @@ public partial class Viewer
             rows.Add(new(t, null, label.Length == 0 ? $"챕터 {i + 1}" : label));
         }
         embedded = rows.OrderBy(x => x.Start).ToArray();
+        if (PartsMap != null) Trail.Headers[Movie.Key] = embedded;
         MergeChapters();
     }
     internal void MergeChapters()
@@ -99,10 +100,12 @@ public partial class Viewer
     void PaintMarks()
     {
         var track = timeline.Template?.FindName("PART_Track", timeline) as Track;
-        markers.Draw(Movie.Scenes, chapters, Movie.Duration, track?.Thumb?.ActualWidth ?? 13, loopStart, loopEnd);
+        markers.Draw(BarMarks, BarChapters, timeline.Maximum, track?.Thumb?.ActualWidth ?? 13,
+            loopStart + SpanOffset, loopEnd + SpanOffset, timeline.Minimum, divisions);
     }
     void RefreshScenes()
     {
+        MergePartMarks();
         DrawSceneButton();
         PaintMarks();
         bool active = loopStart.HasValue;
@@ -135,15 +138,17 @@ public partial class Viewer
             }
             return l - 1;
         }
-        var marks = Movie.Scenes;
+        var marks = BarMarks;
+        var labels = BarChapters;
         int p = FloorIndex(marks, time);
-        double tolerance = Math.Max(.04, Movie.Duration * 5 / Math.Max(1, timeline.ActualWidth - 13));
+        double tolerance = Math.Max(.04, (timeline.Maximum - timeline.Minimum) * 5 / Math.Max(1, timeline.ActualWidth - 13));
         if (p + 1 < marks.Length && (p < 0 || marks[p + 1].Start - time < time - marks[p].Start))
             p++;
         if (p >= 0 && Math.Abs(marks[p].Start - time) <= tolerance)
             return "북마크  ·  " + marks[p].Name;
-        p = FloorIndex(chapters, time + .001);
-        return p < 0 ? "" : "챕터  ·  " + chapters[p].Name;
+        p = FloorIndex(labels, time + .001);
+        if (p >= 0 && PartsMap != null && labels[p].Start < Locate(time).Offset) return "";
+        return p < 0 ? "" : "챕터  ·  " + labels[p].Name;
     }
     internal void ClearLoop(bool notify = true)
     {
@@ -264,17 +269,17 @@ public partial class Viewer
     {
         if (!CanScrub())
             return;
-        var list = Movie.Scenes.Length == 0 ? chapters : Movie.Scenes;
-        double at = Here;
-        var found = forward ? list.FirstOrDefault(m => m.Start > at + .08 && m.Start < Movie.Duration) :
-            list.LastOrDefault(m => m.Start < at - .08 && m.Start < Movie.Duration);
+        var list = BarMarks.Length == 0 ? BarChapters : BarMarks;
+        double at = WorkTime;
+        var found = forward ? list.FirstOrDefault(m => m.Start > at + .08 && m.Start < SpanDuration) :
+            list.LastOrDefault(m => m.Start < at - .08 && m.Start < SpanDuration);
         if (found == null)
         {
             Tell(forward ? "다음 위치가 없습니다." : "이전 위치가 없습니다.");
             return;
         }
         ClearLoop(false);
-        if (SeekTo(found.Start))
+        if (JumpGlobal(found.Start) && !closed)
             Tell(found.Name);
     }
     bool SceneKey(Key key, ModifierKeys mod, bool repeat)

@@ -115,7 +115,7 @@ public sealed partial class Library
         }).OrderByDescending(t => t.Movies).ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
 
-    void ChangeTagSettings(Dictionary<string, string> terms, TagCatalog tags, string? mergeName = null)
+    SavedTags PlanTags(Dictionary<string, string> terms, TagCatalog tags, string? mergeName = null)
     {
         tags.Validate();
         var plans = BindTagRules(Settings.SmartLists);
@@ -164,7 +164,13 @@ public sealed partial class Library
                 return plan with { Criteria = f };
             }).ToList();
         }
-        var nextTags = new SavedTags(terms, tags, plans);
+        return new SavedTags(terms, tags, plans);
+    }
+    void ChangeTagSettings(Dictionary<string, string> terms, TagCatalog tags, string? mergeName = null)
+        => CommitTagPlan(PlanTags(terms, tags, mergeName));
+    void CommitTagPlan(SavedTags nextTags)
+    {
+        var (terms, tags, _) = nextTags;
         var touched = tags.Rules.Keys.Union(Settings.Tags.Rules.Keys)
             .Where(k => tags.Rules.GetValueOrDefault(k) != Settings.Tags.Rules.GetValueOrDefault(k))
             .Select(k => $"{Settings.Tags.Label(k, k)}  →  {tags.Label(k, k)}{(tags.IsHidden(k) ? "  ·  숨김" : "")}")
@@ -179,7 +185,7 @@ public sealed partial class Library
         nextTags.Put(Settings);
         foreach (var movie in Items) movie.GenreNames = terms;
     }
-    internal void StyleTags(IEnumerable<string> sources, string? name, int? color, bool? hidden)
+    internal SavedTags PlanStyles(IEnumerable<string> sources, string? name, int? color, bool? hidden)
     {
         var rules = new Dictionary<string, TagLook>(Settings.Tags.Rules);
         foreach (var key in sources.Distinct())
@@ -189,7 +195,20 @@ public sealed partial class Library
             if (updated == new TagLook()) rules.Remove(key);
             else rules[key] = updated;
         }
-        ChangeTagSettings(Settings.GenreNames, new TagCatalog { Rules = rules }, name);
+        return PlanTags(Settings.GenreNames, new TagCatalog { Rules = rules }, name);
+    }
+    internal void StyleTags(IEnumerable<string> sources, string? name, int? color, bool? hidden, SavedTags? preview = null, System.Windows.Window? owner = null)
+    {
+        var next = PlanStyles(sources, name, color, hidden);
+        if (preview != null)
+        {
+            if (Recovery.Signature(next) != Recovery.Signature(preview))
+                throw new InvalidDataException("태그나 저장된 조건이 바뀌었습니다. 다시 미리보기를 확인하세요.");
+            SafetyBackup("before-tags", owner);
+            if (Recovery.Signature(PlanStyles(sources, name, color, hidden)) != Recovery.Signature(preview))
+                throw new InvalidDataException("백업하는 동안 태그가 바뀌었습니다. 다시 확인하세요.");
+        }
+        CommitTagPlan(next);
     }
     internal int RemoveTags(IEnumerable<Movie> selection, IEnumerable<string> sources)
     {

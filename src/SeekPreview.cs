@@ -26,6 +26,7 @@ public partial class Viewer
     int previewRate;
     long previousFrame = -1;
     string previewFile = "";
+    double previewDuration;
 #if AUDIT
     internal bool HasCachedFrame(long key) => frames.ContainsKey(key);
     internal int PreviewDecodes { get; private set; }
@@ -82,21 +83,24 @@ public partial class Viewer
             return;
         EnsureSeekTip();
         hoverX = x;
-        hoverTime.Text = Times.Clock(seconds);
-        hoverScene.Text = HoverName(seconds);
-        hoverPercent.Text = $"{Math.Clamp(seconds / Movie.Duration, 0, 1):P0}";
-        int rate = Movie.Duration < 90 ? 10 : Movie.Duration < 900 ? 5 : 3;
-        if (previewFile != Movie.FilePath || previewRate != rate)
+        var span = Locate(seconds);
+        double local = span.Local(seconds);
+        hoverTime.Text = zoomLevel > 0 || wheelTarget != null ? SceneMark.SceneTime(seconds) : Times.Clock(seconds);
+        hoverScene.Text = (PartsMap != null ? $"{span.Number}부  ·  {SceneMark.SceneTime(local)}   " : "") + HoverName(seconds);
+        hoverPercent.Text = $"{Math.Clamp(seconds / SpanDuration, 0, 1):P0}";
+        int rate = zoomLevel > 0 || wheelTarget != null || span.Duration < 90 ? 10 : span.Duration < 900 ? 5 : 3;
+        previewDuration = span.Duration;
+        if (previewFile != span.Movie.FilePath || previewRate != rate)
         {
             CancelFrame();
-            previewFile = Movie.FilePath;
+            previewFile = span.Movie.FilePath;
             previewRate = rate;
             frameKey = previousFrame = -1;
             frames.Clear();
             frameOrder.Clear();
         }
-        long key = (long)Math.Floor(Math.Clamp(seconds, 0, Math.Max(0, Movie.Duration - .1)) * rate);
-        bool enabled = Pref.TimelinePreview ?? Pref.Preview;
+        long key = (long)Math.Floor(Math.Clamp(local, 0, Math.Max(0, span.Duration - .1)) * rate);
+        bool enabled = (Pref.TimelinePreview ?? Pref.Preview) && !span.Movie.NeedsFileCheck && span.Movie.DetachedFrom == null;
         if (!enabled)
         {
             CancelFrame();
@@ -135,6 +139,7 @@ public partial class Viewer
     }
     internal void HideSeekPreview()
     {
+        wheelTarget = null;
         CancelFrame();
         frameKey = -1;
         if (seekTip != null)
@@ -155,11 +160,11 @@ public partial class Viewer
         using var pending = new CancellationTokenSource();
         requested = pending;
         var ct = pending.Token;
-        string path = Movie.FilePath;
-        double total = Movie.Duration;
+        string path = previewFile;
+        double total = previewDuration;
         int rate = previewRate;
         bool valid() => !ct.IsCancellationRequested && requested == pending && !closed && frameKey >= 0 &&
-            previewFile == path && Movie.FilePath == path && (Pref.TimelinePreview ?? Pref.Preview);
+            previewFile == path && (Pref.TimelinePreview ?? Pref.Preview);
         bool Cache(long k, BitmapSource frame)
         {
             if (!valid()) return false;

@@ -19,6 +19,35 @@ internal sealed record ManagedTag(TagInfo Info, string[] Keys)
 public partial class Shell
 {
     internal void ManageTags() => TagPanel(this, false);
+    bool PreviewTagMerge(Window editor, string[] sources, string target, SavedTags next)
+    {
+        var draft = Pref.Snapshot();
+        next.Put(draft);
+        draft.CheckLists();
+        var keys = sources.ToHashSet();
+        var affected = Db.Items.Where(m => m.LinkedTags().Any(t => t.Sources.Any(keys.Contains) ||
+            GenreTerms.TagEquality.Equals(t.Name, target))).ToArray();
+        var plans = Pref.SmartLists.Zip(next.Plans).Where(p => Recovery.Signature(p.First.Criteria) != Recovery.Signature(p.Second.Criteria))
+            .Select(p => p.First.Name).ToArray();
+        string Describe(Movie m)
+        {
+            var after = m.Copy();
+            after.Options = draft;
+            string Tags(Movie film) => string.Join(", ", film.LinkedTags().Where(t => t.Sources.Any(keys.Contains) ||
+                GenreTerms.TagEquality.Equals(t.Name, target)).Select(t => t.Name));
+            return $"{m.DisplayTitle}\n{Tags(m)}  →  {Tags(after)}";
+        }
+        var w = new Sheet(editor, "태그 병합 확인", 692);
+        w.Body.Put(Head($"‘{target}’    ·    영상 {affected.Length:N0}편    ·    저장 조건 {plans.Length:N0}개", 16));
+        w.Body.Put(Txt("병합 직전에 ZIP으로 백업합니다. 원래 장르 번호와 수동 태그, 북마크에 직접 붙인 태그는 유지됩니다." +
+            (Db.ChangeDays == 0 ? " 현재 변경 기록이 꺼져 있습니다." : " 최근 변경 내역에서 병합을 되돌릴 수 있습니다."), 13, Soft, false, true).Space(0, 9));
+        if (plans.Length > 0)
+            w.Body.Put(Txt("함께 변경할 스마트 재생목록    " + string.Join(", ", plans), 13, Amber, true, true).Space(0, 9));
+        ShowDifferences(w, affected.Length, (skip, n) => affected.Skip(skip).Take(n).Select(Describe));
+        w.Option("취소");
+        w.Option("병합", w.Finish, true);
+        return w.ShowForm() == true;
+    }
     ManagedTag? TagPanel(Window parent, bool picking)
     {
         if (!picking && (HasPrompt || MaintenanceActive || importing != null || CatalogJobs.Busy))
@@ -91,13 +120,16 @@ public partial class Shell
                 string next = label.Text.Trim().TrimStart('#').Trim();
                 if (reset.IsChecked != true && !GenreTerms.ValidText(next, 64))
                 { editor.Warn("태그 이름은 쉼표나 줄바꿈 없이 1~64자로 입력하세요."); return; }
-                if (reset.IsChecked != true && (combine || !GenreTerms.TagEquality.Equals(next, selected[0].Label)
-                    && Db.TagKeys(next) != null) &&
-                    !Sheet.Confirm(editor, "태그 병합 확인", $"선택한 태그를 ‘{next}’ 이름으로 묶을까요? 원래 장르 번호와 수동 태그는 보존됩니다.", "병합")) return;
                 try
                 {
                     string? newName = reset.IsChecked == true ? "" : !combine && next == selected[0].Label ? null : next;
-                    Db.StyleTags(ids, newName, color.SelectedIndex, null);
+                    SavedTags? preview = null;
+                    if (reset.IsChecked != true && (combine || !GenreTerms.TagEquality.Equals(next, selected[0].Label) && Db.TagKeys(next) != null))
+                    {
+                        preview = Db.PlanStyles(ids, newName, color.SelectedIndex, null);
+                        if (!PreviewTagMerge(editor, ids, next, preview)) return;
+                    }
+                    Db.StyleTags(ids, newName, color.SelectedIndex, null, preview, editor);
                     editor.Finish();
                 }
                 catch (Exception ex) { editor.Warn(ex.Message); }

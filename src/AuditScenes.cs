@@ -210,14 +210,16 @@ public static partial class UiAudit
         WithDialog(w, "반복 구간 저장", w.SaveLoop, s =>
         {
             var fields = Children<TextBox>(s.Body).ToArray();
-            Check(fields.Length == 4 && fields[2].Text.Length > 0, "save dialog has A/B time fields");
+            Check(fields.Length == 6 && fields[1].Text.Length > 0 && fields[2].Text.Length > 0, "save dialog has A/B times, tags and cast");
             fields[0].Text = "기차 창밖 풍경";
             fields[1].Text = "00:02.0";
             fields[2].Text = "00:03.2";
+            fields[4].Text = "바다, 노을";
+            fields[5].Text = "윤하늘";
             Snap(s, "51-loop-editor");
             Press(s.Commands.Children.OfType<Button>().Last());
         });
-        Check(m.Scenes.Length == 3 && m.Scenes.Any(s => s.End == 3.2), "loop saved as a named range");
+        Check(m.Scenes.Length == 3 && m.Scenes.Any(s => s.End == 3.2 && s.Tags == "바다, 노을" && s.Actors == "윤하늘"), "loop saved as a named range");
         await Task.Delay(200);
         Snap(w, "52-loop-view");
         var tray = (Border)((Grid)w.timeline.Parent).Parent;

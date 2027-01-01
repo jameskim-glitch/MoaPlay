@@ -44,20 +44,20 @@ public partial class Viewer
         return () =>
         {
             ClearLoop(false);
-            if (SeekTo(chosen.Value) && engine != null) engine.Paused = false;
+            if (JumpGlobal(chosen.Value, false) && !closed && engine != null) engine.Paused = false;
         };
     });
 
     double? SceneBoard()
     {
         var window = new Sheet(this, "장면 한눈에 보기", Math.Min(1120, SystemParameters.WorkArea.Width - 36));
-        var root = clipEnd is double limit ? new SceneSlice(PlayingList?.Current.Start ?? start, limit) : new SceneSlice(0, Movie.Duration);
+        var root = clipEnd is double limit ? new SceneSlice(PlayingList?.Current.Start ?? start, limit) : new SceneSlice(0, SpanDuration);
         var viewRange = root;
-        var backStack = new Stack<(SceneSlice Range, int Page, bool Chapters)>();
+        var backStack = new Stack<(SceneSlice Range, int Page, int Mode)>();
         var header = window.Body.Put(GridOf("a * a a a a").Space(0, 0, 0, 10));
         var back = header.Put(IconBtn("back", "이전 범위", null, 33));
         var heading = header.Put(Txt("", 15, White, true).Space(7, 0, 9), 1);
-        var mode = header.Put(Combo(["같은 간격", "자동·내장 챕터"], 0, 166), 2);
+        var mode = header.Put(Combo(["같은 간격", "자동·내장 챕터", "북마크"], 0, 166), 2);
         var left = header.Put(IconBtn("left", "이전 페이지", null, 32).Space(12), 3);
         var number = header.Put(Txt("", 13, Soft, true).Space(5, 0, 5), 4);
         var rightPage = header.Put(IconBtn("right", "다음 페이지", null, 32), 5);
@@ -101,7 +101,9 @@ public partial class Viewer
                 source.CancelAfter(TimeSpan.FromSeconds(Math.Min(5, slice.Until - slice.From)));
                 var buffer = new WriteableBitmap(Media.W, Media.H, 96, 96, PixelFormats.Bgra32, null);
                 int presented = 0;
-                await Media.Animate(Movie.FilePath, slice.From, data =>
+                var section = Locate(slice.From);
+                if (section.Movie.NeedsFileCheck || section.Movie.DetachedFrom != null) return;
+                await Media.Animate(section.Movie.FilePath, section.Local(slice.From), data =>
                 {
                     if (!window.IsActive || PrivacyScreen.Hidden || presented++ >= (slice.Until - slice.From) * Media.Fps)
                         source.Cancel();
@@ -125,7 +127,13 @@ public partial class Viewer
             var ct = (pictures = new()).Token;
             grid.Children.Clear();
             bool byChapter = mode.SelectedIndex == 1;
-            var slices = viewRange.Split(byChapter ? chapters : null);
+            bool marksOnly = mode.SelectedIndex == 2;
+            var cuts = divisions.Where(t => t >= viewRange.From && t < viewRange.Until)
+                .Select(t => new SceneMark(t, null, $"{Locate(t).Number}부"));
+            var slices = viewRange.Split(marksOnly ? BarMarks : byChapter ? cuts.Concat(BarChapters) : null);
+            if (marksOnly) slices = slices.Where(s => s.Name != "").ToArray();
+            else if (PartsMap != null && !byChapter)
+                slices = viewRange.Split(cuts.Concat(slices.Select(s => new SceneMark(s.From, null, ""))));
             int total = Math.Max(1, (slices.Length + SceneSlice.Count - 1) / SceneSlice.Count);
             page = Math.Clamp(page, 0, total - 1);
             back.IsEnabled = backStack.Count > 0;
@@ -134,15 +142,17 @@ public partial class Viewer
             number.Text = $"{page + 1} / {total}";
             string Stamp(double t) => viewRange.Until - viewRange.From < 25 ? SceneMark.SceneTime(t) : Times.Clock(t);
             heading.Text = $"{Stamp(viewRange.From)}   –   {Stamp(viewRange.Until)}     ·   {slices.Length}장면";
-            note.Text = byChapter && slices.Length <= 1 ? "이 범위에 챕터가 없습니다. 자동 분석하거나 같은 간격으로 보세요." :
+            note.Text = marksOnly && slices.Length == 0 ? "이 범위에 북마크가 없습니다." : byChapter && slices.Length <= 1 ? "이 범위에 챕터가 없습니다. 자동 분석하거나 같은 간격으로 보세요." :
                 "클릭하면 해당 시점부터 재생합니다. 우클릭으로 북마크를 저장하고 ＋로 구간을 확대하세요.";
             auto.ShowIf(clipEnd == null);
+            auto.Content = PartsMap != null ? "현재 부 챕터 분석" : "자동 챕터 분석";
             double height = Math.Clamp(Math.Min((window.Width - 84) / columns * 9 / 16, (window.MaxHeight - 328) / 4), 68, 117);
             foreach (var slice in slices.Skip(page * SceneSlice.Count).Take(SceneSlice.Count))
             {
                 double point = slice.From;
                 var tile = grid.Put(GridOf("*", "* a").Space(4, 3, 4, 4));
-                var picture = new SceneFrame(Movie, new(point, null, "장면"), ct, small: true);
+                var part = Locate(point);
+                var picture = new SceneFrame(part.Movie, new(part.Local(point), null, "장면"), ct, small: true);
                 var stack = GridOf();
                 stack.Put(picture);
                 var layer = stack.Put(new Image { Stretch = Stretch.UniformToFill, ClipToBounds = true, IsHitTestVisible = false });
@@ -154,46 +164,45 @@ public partial class Viewer
                 open.MouseEnter += (_, _) => Animate(layer, slice, ct);
                 open.MouseLeave += (_, _) => { if (animation == layer.Tag) StopAnimation(); layer.Source = null; };
                 var info = tile.Put(GridOf("* a").Space(2, 0, 1), 0, 1);
-                bool here = Here >= point && Here < slice.Until;
+                bool here = WorkTime >= point && WorkTime < slice.Until;
                 var label = info.Put(Txt("", 12.5, here ? Green : Soft, true));
-                void Label() => label.Text = (here ? "▶  " : "") + (Movie.Scenes.Any(s => Math.Abs(s.Start - point) < .001) ? "★  " : "") +
-                    Stamp(point) + (slice.Name == "" ? "" : "   " + slice.Name);
+                void Label() => label.Text = (here ? "▶  " : "") + (BarMarks.Any(s => Math.Abs(s.Start - point) < .001) ? "★  " : "") +
+                    (PartsMap == null ? "" : $"{part.Number}부  ") + Stamp(point) + (slice.Name == "" ? "" : "   " + slice.Name);
                 Label();
                 var zoomIn = info.Put(IconBtn("plus", "이 구간을 더 자세히 보기", () =>
                 {
-                    backStack.Push((viewRange, page, byChapter));
-                    Set(slice, 0, false);
+                    backStack.Push((viewRange, page, mode.SelectedIndex));
+                    Set(slice, 0, 0);
                 }, 25, Green, 14), 1);
                 zoomIn.IsEnabled = slice.Until - slice.From >= .081;
                 open.PreviewMouseRightButtonUp += (_, e) =>
                 {
                     e.Handled = true;
                     StopAnimation();
-                    var mark = new SceneMark(point, null, "북마크 " + SceneMark.SceneTime(point));
-                    bool ok = TryMark(mark, null, out var error);
+                    bool ok = SaveGlobalPoint(point, out var error);
                     note.Text = ok ? SceneMark.SceneTime(point) + "에 북마크를 저장했습니다." : error;
                     Label();
                 };
             }
         }
-        void Set(SceneSlice range, int index, bool useChapters)
+        void Set(SceneSlice range, int index, int modeIndex)
         {
             viewRange = range;
             page = index;
             rebuilding = true;
-            mode.SelectedIndex = useChapters ? 1 : 0;
+            mode.SelectedIndex = modeIndex;
             rebuilding = false;
             Draw();
         }
-        back.Click += (_, _) => { if (backStack.TryPop(out var q)) Set(q.Range, q.Page, q.Chapters); };
+        back.Click += (_, _) => { if (backStack.TryPop(out var q)) Set(q.Range, q.Page, q.Mode); };
         left.Click += (_, _) => { page--; Draw(); };
         rightPage.Click += (_, _) => { page++; Draw(); };
-        auto.Click += (_, _) => { if (AutoChapterDialog(window)) { backStack.Clear(); Set(root, 0, true); } };
+        auto.Click += (_, _) => { if (AutoChapterDialog(window)) { backStack.Clear(); Set(root, 0, 1); } };
         mode.SelectionChanged += (_, _) => { if (!rebuilding) { page = 0; Draw(); } };
         hover.Unchecked += (_, _) => StopAnimation();
         window.Deactivated += (_, _) => StopAnimation();
         window.Closed += (_, _) => Release();
-        window.Option("전체 범위", () => { backStack.Clear(); Set(root, 0, false); }, false, "ghost");
+        window.Option("전체 범위", () => { backStack.Clear(); Set(root, 0, 0); }, false, "ghost");
         window.Option("닫기");
         Draw();
         window.ShowForm();

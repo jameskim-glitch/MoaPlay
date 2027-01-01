@@ -4,6 +4,9 @@ namespace MoaPlay;
 // watch state and ratings are reflected next time the list is evaluated.
 public sealed record SmartList(string Id, string Name, Filter Criteria)
 {
+    public bool ByWork { get; init; } = true;
+    public bool Pinned { get; init; }
+    public bool Shuffle { get; init; }
     internal List<Movie> Movies(IEnumerable<Movie> items, bool sort = true)
     {
         if (Criteria.Scope != Section.Bookmarks) return Criteria.Apply(items, sort);
@@ -23,7 +26,7 @@ public sealed record SmartList(string Id, string Name, Filter Criteria)
                 throw new InvalidDataException("재생목록 이름을 1~64자로 입력하세요.");
             if (!names.Add(list.Name.Trim())) throw new InvalidDataException("같은 이름의 재생목록이 있습니다.");
             var f = list.Criteria;
-            if (f?.More == null) throw new InvalidDataException("고급 검색 조건을 확인하세요.");
+            if (f?.More == null || f.Scene?.Valid != true) throw new InvalidDataException("고급 검색 조건을 확인하세요.");
             f.More.Validate();
             if (f.TagSources != null && (f.TagSources.Length is 0 or > 50000 || f.ExactTag == "" || !f.TagSources.All(TagCatalog.ValidId)))
                 throw new InvalidDataException("태그 연결 정보가 올바르지 않습니다.");

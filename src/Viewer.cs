@@ -58,6 +58,7 @@ public partial class Viewer : FrameWindow
         captionAtOpen = captions;
         openedForScenes = showScenesOnOpen = scenes;
         initialBookmark = bookmark;
+        if (bookmark != null) countOnPlay = ShelfItem.From(movie, bookmark);
         start = bookmark?.Start ?? from ?? (Pref.Resume && movie.InProgress ? movie.Resume : 0);
         MinWidth = 900;
         MinHeight = 610;
@@ -161,7 +162,8 @@ public partial class Viewer : FrameWindow
         editSubs = ActionBtn("spark", "자막", TogglePanel, "active", 34).Hint("자막 만들기 · 번역 · 편집   C");
         editSubs.Padding = new(10, 5, 10, 5);
         controls.Put(Row(mute, volume.Space(0, 0, 9), speeds.Space(0, 0, 6), sceneButton.Space(0, 0, 3), ccButton, editSubs.Space(4, 0, 5), theater).At(HorizontalAlignment.Right), 2);
-        var statistics = GridOf("* a a a a a");
+        var statistics = GridOf("* a a a a a a a");
+        AddTimelineControls(statistics);
         statusBar = tray.Put(Box(statistics, "Transparent", 0).Space(2, 0, 0, 2), 0, 3);
         statistics.Put(technical);
         statistics.Put(IconBtn("grid", "장면 한눈에 보기   T", OpenOverview, 29, Soft, 16).Space(3), 5);
@@ -248,7 +250,7 @@ public partial class Viewer : FrameWindow
             if (Pref.NormalizeVolume && !engine.Normalize(true)) Tell("음량 평준화를 켤 수 없습니다.");
             Db.Local<SubtitleLook>("subtitle-style")?.Apply(engine);
             picture.Apply(engine);
-            engine.Open(Movie.FilePath, start, PrivacyScreen.Hidden || captionAtOpen || showScenesOnOpen || initialBookmark?.End != null, clipEnd);
+            engine.Open(Movie.FilePath, start, startPaused || PrivacyScreen.Hidden || captionAtOpen || showScenesOnOpen || initialBookmark?.End != null, clipEnd);
             clock.Start();
             FitPlayer();
         }
@@ -413,6 +415,7 @@ public partial class Viewer : FrameWindow
             }
             if (seeking || waiting)
                 return;
+            if (!paused && !moving || end && !wasEnd) CountScene();
             if (wasEnd && !end)
             {
                 hadFinished = Movie.ViewingState == WatchState.Completed || hadFinished;
@@ -735,6 +738,18 @@ public partial class Viewer : FrameWindow
         if (e.Key is Key.D0 or Key.NumPad0 && Keyboard.Modifiers == ModifierKeys.Control)
         { Zoom(0); e.Handled = true; return; }
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Left or Key.Right)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) StepHistory(key == Key.Right);
+            return;
+        }
+        if (e.Key == Key.F9 && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) ChooseVersion();
+            return;
+        }
         if (Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Q or Key.W or Key.E or Key.R)
         {
             e.Handled = true;
@@ -802,11 +817,11 @@ public partial class Viewer : FrameWindow
                 Step(10);
                 break;
             case Key.Home:
-                Go(0);
+                JumpGlobal(0);
                 break;
             case Key.End:
                 if (CanScrub())
-                    Go(Movie.Duration);
+                    JumpGlobal(SpanDuration);
                 break;
             case Key.Up:
                 ChangeVolume(5);

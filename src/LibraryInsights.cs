@@ -7,13 +7,14 @@ namespace MoaPlay;
 internal sealed record LibraryFact(string Key, string Name, bool Actor);
 internal sealed record LibraryEntry(Movie Film, string Title, LibraryFact[] People, LibraryFact[] Tags)
 {
+    internal TitleGroup? Work { get; init; }
     internal static LibraryEntry Capture(Movie m)
     {
         // Materialize identity/genre joins on the UI thread, before inspecting files off-thread.
         var movie = m.Copy();
         movie.Tracks = [.. m.Tracks];
         return new(movie, m.DisplayTitle, m.ActorLines().Select(a => new LibraryFact(a.Key, a.Label, true)).ToArray(),
-            m.TagNames.Select(t => new LibraryFact(GenreTerms.Key(t), t, false)).ToArray());
+            m.TagNames.Select(t => new LibraryFact(GenreTerms.Key(t), t, false)).ToArray()) { Work = m.Options?.GroupFor(m.Key) };
     }
 }
 internal sealed record LibraryPick(LibraryEntry Entry, double Score, string Reason);
@@ -36,6 +37,7 @@ internal sealed class LibraryInsights
         var data = new LibraryInsights();
         var attached = new List<LibraryEntry>();
         var groups = new Dictionary<(bool, string), LibraryTally>();
+        var connected = new List<LibraryEntry>();
         int index = 0;
         foreach (var entry in movies)
         {
@@ -43,14 +45,39 @@ internal sealed class LibraryInsights
             if (++index % 50 == 0) progress?.Report(index / (double)movies.Length);
             var m = entry.Film;
             if (m.Unavailable || !File.Exists(m.FilePath)) { data.Missing++; continue; }
+            connected.Add(entry);
+            data.Bytes += Math.Max(0, m.Size);
+        }
+        foreach (var set in connected.GroupBy(e => (e.Work != null, e.Work?.Id ?? e.Film.Key)))
+        {
+            token.ThrowIfCancellationRequested();
+            var groupInfo = set.First().Work;
+            var items = set.ToArray();
+            var entry = items[0];
+            if (groupInfo != null)
+            {
+                var indexByKey = items.ToDictionary(x => x.Film.Key);
+                items = groupInfo.Keys.Where(indexByKey.ContainsKey).Select(k => indexByKey[k]).ToArray();
+                entry = groupInfo.Parts ? items[0] : indexByKey.GetValueOrDefault(groupInfo.Primary, items[0]);
+                var summary = entry.Film.Copy();
+                summary.Plays = items.Max(x => x.Film.Plays);
+                summary.Rating = items.Max(x => x.Film.Rating);
+                summary.Favorite = items.Any(x => x.Film.Favorite);
+                summary.Added = items.Max(x => x.Film.Added);
+                summary.ExplicitState = items.Any(x => x.Film.ViewingState != WatchState.Unseen) ? WatchState.Completed : WatchState.Unseen;
+                if (groupInfo.Parts) summary.Duration = items.Sum(x => double.IsFinite(x.Film.Duration) ? Math.Max(0, x.Film.Duration) : 0);
+                entry = entry with { Title = groupInfo.Name, Film = summary,
+                    People = items.SelectMany(x => x.People).DistinctBy(x => x.Key).ToArray(),
+                    Tags = items.SelectMany(x => x.Tags).DistinctBy(x => x.Key).ToArray() };
+            }
+            var m = entry.Film;
             attached.Add(entry);
             if (double.IsFinite(m.Duration)) data.Duration += Math.Max(0, m.Duration);
-            data.Bytes += Math.Max(0, m.Size);
             data.Plays += Math.Max(0, m.Plays);
             int watched = m.ViewingState != WatchState.Unseen ? 1 : 0;
             data.Played += watched;
             bool present = false, korean = false;
-            foreach (var t in m.Tracks.Append(new("", m.Subtitle)).DistinctBy(t => t.File, StringComparer.OrdinalIgnoreCase))
+            foreach (var t in items.SelectMany(e => e.Film.Tracks.Append(new("", e.Film.Subtitle))))
             {
                 if (!string.IsNullOrWhiteSpace(t.SourceFile) && File.Exists(t.SourceFile)) present = true;
                 if (string.IsNullOrWhiteSpace(t.File) || !File.Exists(t.File)) continue;
@@ -108,7 +135,7 @@ public partial class Shell
     internal void ShowInsights()
     {
         var ui = new AnalysisPanel(this, "추천 및 통계",
-            "이 PC에서 별점과 즐겨찾기, 재생 횟수를 참고해 비슷한 소장 영상을 찾습니다. 추천을 위한 기록은 따로 저장하지 않습니다.", 785);
+            "이 PC에서 별점과 즐겨찾기, 재생 횟수를 참고해 비슷한 소장 영상을 찾습니다. 묶음은 한 작품으로 세고 재생수는 묶음 내 최댓값, 자막은 하나 이상 보유한 작품을 집계합니다.", 785);
         var w = ui.Window;
         w.Loaded += async (_, _) =>
         {
@@ -116,7 +143,7 @@ public partial class Shell
             await ui.Run("연결된 파일 확인", (p, token) => Task.FromResult(LibraryInsights.Scan(entries, p, token)), data =>
             {
                 int n = data.Connected.Length;
-                ui.State.Text = $"소장 영상 {n:N0}편   ·   재생한 영상 {data.Played:N0}편   ·   누적 재생 {data.Plays:N0}회   ·   연결 끊김 {data.Missing:N0}편 제외";
+                ui.State.Text = $"소장 {n:N0}작품   ·   재생한 작품 {data.Played:N0}편   ·   작품별 재생 합계 {data.Plays:N0}회   ·   미연결 파일 {data.Missing:N0}개 제외";
                 var metrics = ui.Result.Put(GridOf("* * * *").Space(0, 2, 0, 12));
                 void Metric(int i, string label, string value, string help)
                 {
@@ -124,7 +151,7 @@ public partial class Shell
                     metrics.Put(Box(cell, Card, 10, Line, 12).Space(0, 0, i < 3 ? 8 : 0), i);
                 }
                 string Ratio(int count) => n == 0 ? "—" : $"{(double)count / n:P1}";
-                Metric(0, "영상 용량", data.Bytes >= 1L << 40 ? $"{data.Bytes / (double)(1L << 40):N2} TB" : Times.Bytes(data.Bytes), "마지막 스캔 기준");
+                Metric(0, "영상 용량", data.Bytes >= 1L << 40 ? $"{data.Bytes / (double)(1L << 40):N2} TB" : Times.Bytes(data.Bytes), "연결된 모든 파일");
                 Metric(1, "전체 영상 길이", Times.Clock(data.Duration), "길이 확인된 영상");
                 Metric(2, "자막 보유율", Ratio(data.Captioned), $"원문 포함 {data.Captioned:N0}편");
                 Metric(3, "한국어 자막", Ratio(data.Korean), $"번역·언어 표기 {data.Korean:N0}편");
@@ -186,7 +213,8 @@ public partial class Shell
                             {
                                 if (Db.FindMovie(entry.Film.Key) is not { } live) { w.Warn("목록이 바뀌었습니다. 다시 열어 주세요."); return; }
                                 w.Finish();
-                                OpenMovie(live);
+                                if (Db.GroupFor(live.Key) is { Parts: true } group) PlayParts(group);
+                                else OpenMovie(live);
                             }, "active", 34), 1);
                         }
                         rows.Put(Box(row, Card, 8, Line, 9).Space(0, 0, 6, 6));

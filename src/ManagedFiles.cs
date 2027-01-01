@@ -94,7 +94,7 @@ internal sealed class DataInventory
         Movies = db.Items.Count;
         QueueSaved = db.HasQueue;
         Folders = db.Settings.Folders.Count;
-        Playlists = db.Settings.SmartLists.Count + db.Settings.Shelves.Count + db.Settings.TitleGroups.Count;
+        Playlists = db.Settings.SmartLists.Count + db.Settings.Shelves.Count + db.Settings.TitleGroups.Count + db.Settings.FilingRules.Count;
         Profiles = db.Book.Profiles.Count;
         Watches = db.Settings.Wishes.Count + db.Settings.Followed.Count;
         People = db.Book.Links.Count + db.Book.Edits.Count + Profiles;
