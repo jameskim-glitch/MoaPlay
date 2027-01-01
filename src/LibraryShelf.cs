@@ -58,6 +58,8 @@ public sealed partial class Preferences
         if (PinnedFolders == null || PinnedFolders.Count > 20000 || PinnedFolders.Any(x => string.IsNullOrEmpty(x) || x.Length > 32767 || !Path.IsPathFullyQualified(x)))
             throw new InvalidDataException("즐겨찾는 폴더의 경로를 확인하세요.");
         LibraryShelf.Validate(Shelves);
+        TitleGroup.Validate(TitleGroups);
+        CheckWatches();
         if (FinishPercent is not (90 or 95 or 98 or 100)) throw new InvalidDataException("시청 완료 기준을 확인하세요.");
     }
 }

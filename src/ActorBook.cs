@@ -107,7 +107,18 @@ public sealed partial class Library
     void CommitPeople(ActorBook next)
     {
         next.Check();
-        Run("INSERT OR REPLACE INTO preferences(k,doc) VALUES('actors',$d)", ("$d", JsonSerializer.Serialize(next)));
+        UpdateWorkspace(tx =>
+        {
+            WriteActors(next, tx);
+            if (ReferenceEquals(next.Links, Book.Links)) return;
+            string Name(string key) => (next.SavedNames.GetValueOrDefault(key) ?? Book.SavedNames.GetValueOrDefault(key))?.Label ??
+                ActorsIndex.Find(key)?.Name ?? "활동명";
+            var different = next.Links.Keys.Union(Book.Links.Keys).Where(k => next.Links.GetValueOrDefault(k) != Book.Links.GetValueOrDefault(k)).ToArray();
+            string summary = $"활동명 연결 {different.Length:N0}개\n" + string.Join("\n", different.Take(32).Select(key =>
+                Name(key) + "    " + Name(Book.Group(key)) + "  →  " + Name(next.Group(key))));
+            RecordEdit(tx, Guid.NewGuid().ToString("N"), "배우 활동명 변경", "people", "",
+                SavedActors.Read(Book), SavedActors.Read(next), summary);
+        });
         Book = next;
         ActorsIndex.Invalidate();
     }

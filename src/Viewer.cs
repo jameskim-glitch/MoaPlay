@@ -103,6 +103,9 @@ public partial class Viewer : FrameWindow
         var layout = Stage.Put(GridOf("* a"));
         layout.Put(canvas);
         layout.Put(right, 1);
+        layout.Put(queueDrawer, 1);
+        queueDrawer.ShowIf(false);
+        queueDrawer.IsVisibleChanged += (_, _) => FitPlayer();
         right.Background = Paint(Bar);
         right.Width = 382;
         right.ShowIf(false);
@@ -158,9 +161,11 @@ public partial class Viewer : FrameWindow
         editSubs = ActionBtn("spark", "자막", TogglePanel, "active", 34).Hint("자막 만들기 · 번역 · 편집   C");
         editSubs.Padding = new(10, 5, 10, 5);
         controls.Put(Row(mute, volume.Space(0, 0, 9), speeds.Space(0, 0, 6), sceneButton.Space(0, 0, 3), ccButton, editSubs.Space(4, 0, 5), theater).At(HorizontalAlignment.Right), 2);
-        var statistics = GridOf("* a a a");
+        var statistics = GridOf("* a a a a a");
         statusBar = tray.Put(Box(statistics, "Transparent", 0).Space(2, 0, 0, 2), 0, 3);
         statistics.Put(technical);
+        statistics.Put(IconBtn("grid", "장면 한눈에 보기   T", OpenOverview, 29, Soft, 16).Space(3), 5);
+        statistics.Put(IconBtn("playlist", "재생 대기열   Q", ToggleQueue, 29, Soft, 16).Space(5), 4);
         compactNotice.ShowIf(false);
         statistics.Put(compactNotice);
         playerControls.SizeChanged += (_, _) => PlaceNotice();
@@ -212,6 +217,7 @@ public partial class Viewer : FrameWindow
             Jobs.Finished -= OnCompleted;
             clickTimer.Stop();
             clock.Stop();
+            CheckpointQueue(true);
             SavePosition(true);
             if (Pref.RememberPlayer && initialized && !captionAtOpen && !openedForScenes)
                 Db.PutLocal("playback-pose", SnapshotPlayer());
@@ -428,6 +434,7 @@ public partial class Viewer : FrameWindow
             }
             TrackListEnd(end, paused);
             wasEnd = end;
+            CheckpointQueue(false);
             SavePosition(false);
             if (state.Text.Length > 0 && DateTime.UtcNow > stateEnd)
             {
@@ -606,6 +613,7 @@ public partial class Viewer : FrameWindow
         {
             theaterBounds = CurrentBounds();
             beforeMax = WindowState == WindowState.Maximized;
+            queueDrawer.ShowIf(false);
             wasPanel = right.Visibility == Visibility.Visible;
             savedStyle = WindowStyle;
             savedResize = ResizeMode;
@@ -642,6 +650,7 @@ public partial class Viewer : FrameWindow
     }
     void TogglePanel()
     {
+        queueDrawer.ShowIf(false);
         if (Mini) { ToggleMini(); if (right.IsVisible) return; }
         CancelDrag();
         HideSeekPreview();
@@ -689,6 +698,7 @@ public partial class Viewer : FrameWindow
                 ToggleFullscreen();
             else if (Keyboard.FocusedElement is TextBox)
                 Keyboard.ClearFocus();
+            else if (QueueOpen) ToggleQueue();
             else if (right.Visibility == Visibility.Visible)
                 TogglePanel();
             else
@@ -704,6 +714,18 @@ public partial class Viewer : FrameWindow
         }
         if (IsKeyboardFocusWithin && (Keyboard.FocusedElement is TextBox || Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true }))
             return;
+        if (e.Key == Key.T && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) OpenOverview();
+            return;
+        }
+        if (e.Key == Key.Q && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) ToggleQueue();
+            return;
+        }
         if (e.Key is Key.F7 or Key.F8 && Keyboard.Modifiers == ModifierKeys.None)
         {
             e.Handled = true;

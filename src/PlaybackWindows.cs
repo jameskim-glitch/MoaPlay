@@ -17,6 +17,9 @@ public partial class Shell
     {
         windowLinks.HorizontalAlignment = HorizontalAlignment.Right;
         HeaderContent.Put(windowLinks.Space(0, 0, 9));
+        windowLinks.Put(queueResume.Space(8));
+        queueResume.Click += (_, _) => ResumeQueue();
+        QueueStatus();
         windowLinks.Put(playerLink.Space(8));
         playerLink.ShowIf(false);
         playerLink.Click += (_, _) => PlayerWindow?.BringBack();
@@ -69,6 +72,7 @@ public partial class Shell
                 if (captions && !existing.HasPrompt) existing.RevealCaptions();
                 return;
             }
+            bool showQueue = playlist != null && PlayerWindow?.QueueOpen == true;
             var pose = playlist != null ? PlayerWindow?.SnapshotPlayer() : null;
             if (!ClosePlayback()) return;
             if (closing || !ReferenceEquals(Db.FindMovie(movie.Key), movie)) return;
@@ -76,6 +80,8 @@ public partial class Shell
             player.ConfigureList(playlist);
             player.PrepareEnvironment(pose, captions || scenes);
             PlayerWindow = player;
+            QueueStatus();
+            if (showQueue) player.ToggleQueue();
             playerLink.ShowIf(true);
             playerLink.Hint("재생 창으로 전환   ·   " + movie.DisplayTitle);
             player.Closed += (_, _) =>

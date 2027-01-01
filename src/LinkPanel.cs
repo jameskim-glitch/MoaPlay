@@ -24,7 +24,7 @@ public partial class Shell
             try
             {
                 var selection = chosen.ToArray();
-                if (ConfirmLinkChanges(w, selection) is not { } approved) return;
+                if (!AskMerge(w, selection) || ConfirmLinkChanges(w, selection) is not { } approved) return;
                 int count = Db.RelinkMany(selection, approved);
                 if (folderChoice != "" && approved.FirstOrDefault(f => f.Old.Equals(Library.FolderName(folderChoice), StringComparison.OrdinalIgnoreCase)) is { } remapped)
                     folderChoice = remapped.Target;
@@ -48,7 +48,7 @@ public partial class Shell
             Update();
             var tools = ui.Result.Put(GridOf("* a a"));
             tools.Put(Txt(root, 12.5, Soft).Hint(root));
-            tools.Put(Btn("파일명·용량 일치만", () =>
+            tools.Put(Btn("확실한 후보만", () =>
             {
                 chosen = entries.Where(x => x.Confident && x.Target != null).ToHashSet();
                 Draw();
@@ -64,7 +64,7 @@ public partial class Shell
                 check.IsEnabled = entry.Target != null;
                 check.Click += (_, _) => { if (check.IsChecked == true) chosen.Add(entry); else chosen.Remove(entry); Update(); };
                 top.Put(Txt(entry.Reason, 12, entry.Confident ? Green : Amber, true).Space(8), 1);
-                block.Put(Txt(entry.OldPath, 12.5, Dim, false, true).Space(25, 5));
+                block.Put(Txt(Db.FindMovie(entry.Key)?.LastPath ?? entry.OldPath, 12.5, Dim, false, true).Space(25, 5));
                 if (entry.Target != null)
                     block.Put(Txt("→   " + entry.Target.PathName, 13.5, White, true, true).Space(25, 4));
                 list.Put(Box(block, Card, 9, Line, 12).Space(0, 0, 8, 7));
@@ -88,7 +88,7 @@ public partial class Shell
                 Draw();
             });
         }, false, "active");
-        ui.State.Text = "파일명과 용량이 일치하면 미리 체크합니다. 여러 후보가 충돌하는 경로는 제외합니다.";
+        ui.State.Text = "이름·용량과 저장된 내용 표본을 비교합니다. 먼저 등록된 후보는 직접 선택해 병합하세요.";
         w.ShowForm();
     }
 }

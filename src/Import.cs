@@ -68,11 +68,11 @@ public static class Scanner
         var m = Regex.Match(s, @"(?<![A-Za-z0-9])(FC2[-_ ]?PPV[-_ ]?\d{2,8})(?![A-Za-z0-9])", RegexOptions.IgnoreCase);
         return m.Success ? m.Groups[1].Value.Replace('_', '-').ToUpperInvariant() : "";
     }
-    public static CollectionResult Collect(IEnumerable<string> inputs, CancellationToken ct, IProgress<string>? progress = null)
+    public static CollectionResult Collect(IEnumerable<string> inputs, CancellationToken ct, IProgress<string>? progress = null, FolderIndex? index = null)
     {
         var found = new List<Movie>();
         int errors = 0, notes = 0;
-        var idx = new FolderIndex();
+        var idx = index ?? new FolderIndex();
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var stack = new Stack<string>(inputs.Reverse());
         while (stack.Count > 0)
@@ -102,6 +102,7 @@ public static class Scanner
                     }
                     var tracks = idx.FindTracks(p);
                     var item = new Movie { FilePath = p, Size = file.Length, Stamp = file.LastWriteTimeUtc.Ticks, Tracks = tracks, Subtitle = tracks.FirstOrDefault()?.File ?? "", Code = InferCode(Path.GetFileNameWithoutExtension(p)) };
+                    item.FileSample = MediaIdentity.Sample(p, item.Size, item.Stamp);
                     if (Sidecars.Read(item))
                         notes++;
                     found.Add(item);

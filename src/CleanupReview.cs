@@ -29,12 +29,12 @@ internal sealed class CleanupReview
         var title = full ? "백업까지 삭제하면 앱에서 복원할 수 없습니다." : "아래 항목을 확인한 후 진행하세요.";
         var description = mode switch
         {
-            Cleanup.History => $"{scan.History:N0}편의 재생수, 마지막 재생일, 이어볼 위치와 숨김 상태가 초기화됩니다. 별점, 북마크와 이전 백업은 유지됩니다.",
+            Cleanup.History => $"{scan.History:N0}편의 재생수, 마지막 재생일, 이어볼 위치와 숨김 상태가 초기화되며 지난 재생 대기열도 지웁니다. 별점, 북마크와 이전 백업은 유지됩니다.",
             Cleanup.Images => "썸네일과 내려받은 표지·사진을 지웁니다. 직접 등록한 배우 사진은 유지됩니다. 썸네일은 다시 생성되며 온라인 이미지는 다시 받아야 합니다.",
             Cleanup.Unused => "연결되지 않은 이미지와 앱에서 만든 자막 사본, 중단된 작업의 임시 파일을 지웁니다. 영상에 연결된 자막과 사진은 남습니다.",
-            Cleanup.Catalog => $"작품 정보 {scan.Online:N0}건과 받은 프로필 {scan.Profiles:N0}건, 자동 장르 태그, 온라인 이미지와 출연작 캐시를 지웁니다. 직접 입력한 정보와 기존 백업은 유지됩니다.",
+            Cleanup.Catalog => $"작품 정보 {scan.Online:N0}건과 받은 프로필 {scan.Profiles:N0}건, 자동 장르 태그, 온라인 이미지와 출연작 캐시, 관심 배우·찜 {scan.Watches:N0}건과 신작 기록을 지웁니다. 직접 입력한 정보와 기존 백업은 유지됩니다.",
             Cleanup.Backups => "목록에 표시된 모아플레이 백업을 휴지통을 거치지 않고 지웁니다. 현재 라이브러리와 설정은 남습니다.",
-            Cleanup.Library => $"영상 {scan.Movies:N0}편의 등록 정보와 이력, 별점, 북마크, 배우 정보, 이미지, 등록 폴더와 스마트 재생목록 {scan.Playlists:N0}개를 지웁니다. 개인 번역 사전 등 앱 설정, 자막 사본과 백업은 남습니다.",
+            Cleanup.Library => $"영상 {scan.Movies:N0}편의 등록 정보와 이력, 별점, 북마크, 배우 정보, 이미지, 등록 폴더, 작품 묶음과 목록 {scan.Playlists:N0}개, 관심 배우·찜 {scan.Watches:N0}건을 지웁니다. 개인 번역 사전 등 앱 설정, 자막 사본과 백업은 남습니다.",
             _ => "영상 목록, 기록, 북마크, 배우, 태그, 설정, 앱이 만든 자막과 확인한 백업을 휴지통을 거치지 않고 지웁니다. 새 백업을 만들지 않습니다."
         };
         var info = Col(Txt(title, 15, full ? Rose : White, true, true));

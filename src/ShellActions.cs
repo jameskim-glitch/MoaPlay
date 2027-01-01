@@ -67,7 +67,17 @@ public partial class Shell
                         v.Tags = [.. v.Tags, folder];
                 }
             int firstNew = Db.Items.Count;
+            var changes = Db.ChangedFiles(result.Movies);
+            if (changes.Count > 0)
+            {
+                var pathsToReview = changes.Select(x => x.Candidate.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                result.Movies.RemoveAll(x => pathsToReview.Contains(x.FilePath));
+                var choices = ChooseChanges(changes);
+                ct.ThrowIfCancellationRequested();
+                Db.ResolveFiles(choices);
+            }
             var stats = Db.Import(result.Movies);
+            stats.Added = Db.Items.Count - firstNew;
             PlayerWindow?.RebindAfterScan();
             if (Pref.AutoCatalog && stats.Added > 0)
                 CatalogJobs.Submit(Db.Items.Skip(firstNew), translate: Pref.LocalizeCatalog);
@@ -75,7 +85,7 @@ public partial class Shell
             {
                 foreach (var m in Db.Items)
                 {
-                    bool lost = missing.Contains(m.Key);
+                    bool lost = m.NeedsFileCheck || m.DetachedFrom != null || missing.Contains(m.Key);
                     if (lost != m.Unavailable)
                     {
                         m.Unavailable = lost;
@@ -87,7 +97,9 @@ public partial class Shell
                 Navigate(Section.All);
             else
                 Refresh(false);
-            if (result.Movies.Count == 0)
+            if (changes.Count > 0)
+                Toast($"파일 변경 확인 {changes.Count:N0}편   ·   새 영상 {stats.Added:N0}편   ·   보류 {Db.Items.Count(x => x.NeedsFileCheck):N0}편");
+            else if (result.Movies.Count == 0)
                 Toast(rescan ? "읽을 수 있는 영상이 없습니다. 폴더 위치를 확인하세요." : "추가할 영상 파일이 없습니다. 폴더와 파일 형식을 확인하세요.");
             else
                 Toast($"새 영상 {stats.Added:N0}개   ·   기존 {stats.Existing:N0}개" + (result.Skipped > 0 ? $"   ·   건너뜀 {result.Skipped:N0}개" : "") + (missing?.Count > 0 ? $"   ·   연결 끊김 {missing.Count:N0}개" : ""));
@@ -107,12 +119,15 @@ public partial class Shell
         var file = new OpenFileDialog { Title = "이 영상의 새 위치 선택", Filter = "영상 파일|" + Scanner.Pattern };
         if (file.ShowDialog(this) != true)
             return false;
-        if (movie.Size > 0 && movie.Size != new FileInfo(file.FileName).Length &&
-           !Sheet.Confirm(this, "기존 영상과 파일 크기가 다릅니다", "현재 배우와 태그, 별점, 재생 기록을 선택한 영상에 연결할까요?\n\n" + file.FileName, "연결"))
-            return false;
         try
         {
-            Db.Reconnect(movie, file.FileName);
+            var info = new FileInfo(file.FileName);
+            var sample = MediaIdentity.Sample(info.FullName, info.Length, info.LastWriteTimeUtc.Ticks);
+            if (sample == null) { Sheet.Info(this, "영상 연결", "파일을 읽을 수 없습니다. 복사를 마친 뒤 다시 시도하세요."); return false; }
+            if ((movie.Size > 0 && movie.Size != info.Length || movie.FileSample != null && sample != movie.FileSample) &&
+                !Sheet.Confirm(this, "기존 영상과 크기 또는 내용이 다릅니다", "현재 배우와 태그, 별점, 재생 기록을 선택한 영상에 연결할까요?\n\n" + file.FileName, "연결"))
+                return false;
+            Db.Reconnect(movie, file.FileName, sample);
             Refresh(false);
             return true;
         }
@@ -139,11 +154,23 @@ public partial class Shell
             Toast("스캔이 끝나면 재생할 수 있습니다.");
             return;
         }
-        if (!File.Exists(movie.FilePath))
+        if (movie.NeedsFileCheck || movie.DetachedFrom == null && MediaIdentity.Replaced(movie, false, out _))
+        {
+            if (!movie.NeedsFileCheck)
+            {
+                movie.NeedsFileCheck = movie.Unavailable = true;
+                Db.Save(movie);
+                FileStateChanged();
+            }
+            if (playlist == null) CheckReplacement(movie);
+            else Toast("영상 파일이 바뀌었습니다. 연결 끊긴 영상에서 교체 여부를 확인하세요.");
+            return;
+        }
+        if (movie.DetachedFrom != null || !File.Exists(movie.FilePath))
         {
             movie.Unavailable = true;
             Db.Save(movie);
-            if (!Sheet.Confirm(this, "영상의 위치가 바뀌었나요?", "이 경로에서 영상을 찾을 수 없습니다.\n\n" + movie.FilePath + "\n\n새 위치를 지정하면 현재 정보가 유지됩니다.", "다시 연결") || !Connect(movie))
+            if (!Sheet.Confirm(this, "영상의 위치가 바뀌었나요?", "이 경로에서 영상을 찾을 수 없습니다.\n\n" + movie.LastPath + "\n\n새 위치를 지정하면 현재 정보가 유지됩니다.", "다시 연결") || !Connect(movie))
             {
                 Refresh(false);
                 return;
@@ -165,18 +192,29 @@ public partial class Shell
     {
         var w = new Sheet(this, "영상 메뉴", 440);
         w.Body.Put(Txt(movie.DisplayTitle, 16, White, true, true).Space(0, 0, 0, 6));
-        w.Body.Put(Txt(movie.FilePath, 12, Dim, false, true).Space(0, 0, 0, 14));
+        w.Body.Put(Txt(movie.LastPath, 12, Dim, false, true).Space(0, 0, 0, 14));
         Action? selected = null;
         void LineButton(string icon, string label, Action callback, string style = "ghost")
         {
             var btn = w.Body.Put(ActionBtn(icon, label, () => { selected = callback; w.Finish(); }, style, 40));
             btn.HorizontalContentAlignment = HorizontalAlignment.Left;
         }
+        if (movie.NeedsFileCheck)
+            LineButton("alert", "교체된 파일 확인", () => CheckReplacement(movie), "active");
+        if (movie.DetachedFrom != null)
+            w.Body.Put(Txt("다른 영상으로 교체된 위치입니다. 원본이 있는 폴더에서 이동 파일 복구를 사용하세요.", 13, Amber, false, true));
         if (!movie.Unavailable)
         {
             if (movie.HasPosition)
                 LineButton("clock", Times.Clock(movie.Resume) + (movie.InProgress ? "부터 이어보기" : "부터 재생  ·  마지막 위치"), () => OpenMovie(movie, false, movie.Resume));
             LineButton("play", "처음부터 재생", () => OpenMovie(movie, false, 0));
+            if (PlayerWindow is { IsSceneSession: false } playing && playing.Movie.Key != movie.Key)
+                LineButton("playlist", "재생 중인 영상 바로 다음에 추가", () =>
+                {
+                    if (PlayerWindow != playing || playing.HasPrompt) { Toast("재생 창을 확인하세요."); return; }
+                    playing.InsertNext([new ShelfItem(movie.Key)]);
+                    Toast("재생 대기열에 추가했습니다.");
+                }, "active");
             LineButton("bookmark", $"북마크와 챕터   ·   북마크 {movie.Scenes.Length}개", () => OpenMovie(movie, scenes: true));
             LineButton("cc", "자막 만들기 및 편집", () => OpenMovie(movie, true));
         }
@@ -189,6 +227,7 @@ public partial class Shell
             LineButton("new", "안 본 영상으로 표시  ·  이어볼 위치 초기화", () => ChangeOneHistory(movie, WatchChange.Unseen));
         if (movie.HasHistory)
             LineButton("history", "시청 기록 삭제", () => ChangeOneHistory(movie, WatchChange.Clear));
+        LineButton("copies", Db.GroupFor(movie.Key) == null ? "다른 영상과 묶기" : "작품 묶음 · 버전 및 순서", () => GroupForMovie(movie));
         LineButton("plus", "내 컬렉션에 담기", () => ChooseShelf(false, [new ShelfItem(movie.Key)]));
         LineButton("info", "작품 정보 · FANZA 조회", () => ShowWork(this, movie));
         LineButton("edit", "영상 정보 편집", () => Edit(movie));
@@ -242,6 +281,8 @@ public partial class Shell
         var normalize = w.Body.Put(Check("음량 자동 평준화로 영상마다 다른 소리 크기 완화", Pref.NormalizeVolume).Space(0, 15));
         var resume = w.Body.Put(Check("마지막 위치에서 이어보기", Pref.Resume).Space(0, 15));
         var remember = w.Body.Put(Check("마지막 재생 환경 기억하기", Pref.RememberPlayer).Space(0, 15));
+        var rememberQueue = w.Body.Put(Check("지난 재생 대기열과 위치 기억하기", Db.RememberQueue).Space(0, 12));
+        w.Body.Put(Txt("이 PC에만 저장합니다. 재생 창을 닫으면 상단에 ‘대기열 이어보기’가 표시됩니다. 해제하면 저장한 대기열을 지웁니다.", 12.5, Dim, false, true).Space(24, 5));
         w.Body.Put(Txt("창 위치와 크기, 작은 화면·전체 화면, 배속, 확대 위치, 선택한 음성을 이 PC에 기억합니다. 연속 재생 중에는 항상 유지됩니다.", 12.5, Dim, false, true).Space(0, 6));
         int[] thresholds = [100, 98, 95, 90];
         var finishPercent = Combo(["영상 끝까지 재생", "98% 이상", "95% 이상", "90% 이상"], Math.Max(0, Array.IndexOf(thresholds, Pref.FinishPercent)));
@@ -255,7 +296,9 @@ public partial class Shell
         opts.Put(Field("카드 크기", cardSize).Space(0, 0, 6));
         opts.Put(Field("페이지당 항목", pageSize).Space(6), 1);
         w.Body.Put(Rule().Space(0, 21, 0, 17));
-        w.Body.Put(Txt("등록 폴더", 14, Green, true));
+        var foldersTitle = w.Body.Put(GridOf("* a"));
+        foldersTitle.Put(Txt("등록 폴더", 14, Green, true));
+        foldersTitle.Put(Btn("폴더 변경 자동 감지", () => FolderOptions(w), "active", null, 33), 1);
         var folders = Pref.Folders.ToList();
         var rows = w.Body.Put(Col().Space(0, 9));
         void Redraw()
@@ -281,6 +324,7 @@ public partial class Shell
         var profiles = w.Body.Put(Check("자동 조회가 켜져 있으면 프로필을 열 때 누락된 배우 정보 받기", Pref.AutoProfiles).Space(0, 14));
         w.Body.Put(Txt("작품은 상품 번호로, 프로필은 배우 번호로 FANZA에서 조회합니다. 파일명·경로, 영상과 직접 입력한 이름은 보내지 않습니다.", 13, Soft, false, true).Space(0, 10));
         w.Body.Put(Rule().Space(0, 21, 0, 17));
+        w.Body.Put(ActionBtn("history", "최근 변경 내역과 실행 취소", () => ShowChanges(w), "active", 36).Space(0, 0, 0, 14));
         var backupRow = w.Body.Put(GridOf("* a"));
         backupRow.Put(Txt("백업 및 복원", 14, Green, true));
         backupRow.Put(Btn("자동 백업 설정", () => AutomaticBackupOptions(w), "active", null, 32), 1);
@@ -298,10 +342,12 @@ public partial class Shell
             Pref.AutoCatalog = automatic.IsChecked == true;
             Pref.LocalizeCatalog = translate.IsChecked == true;
             Pref.Folders = folders;
+            Db.SaveFolderPolicy(Db.LocalFolders);
             Pref.Cpu = cpu.IsChecked == true;
             Pref.Resume = resume.IsChecked == true;
             Pref.FinishPercent = thresholds[finishPercent.SelectedIndex];
             Pref.RememberPlayer = remember.IsChecked == true;
+            if (Db.RememberQueue != (rememberQueue.IsChecked == true)) Db.SetQueueChoice(rememberQueue.IsChecked == true);
             if (!Pref.RememberPlayer) Db.DeleteLocal("playback-pose");
             Pref.GridSize = cardSize.SelectedIndex;
             Pref.PageSize = (pageSize.SelectedIndex + 1) * 24;

@@ -25,6 +25,7 @@ public partial class Shell
         note.LineHeight = 19;
         w.Body.Put(note);
         string chosen = "";
+        Movie[]? bundle = null;
         int page = 0;
         void Present(DuplicateReport report)
         {
@@ -77,6 +78,14 @@ public partial class Shell
                     row.Put(IconBtn("folder", "파일 위치 열기", () => CheckFile(() => Reveal(file.Path)), 34), 1);
                     row.Put(IconBtn("play", "영상 재생", () => CheckFile(() => { chosen = file.Key; w.Finish(); }), 34, Green), 2);
                 }
+                if (group.Files.Length <= 500 && group.Files.All(f => Db.GroupFor(f.Key) == null))
+                    card.Put(Btn("한 작품으로 묶기", () =>
+                    {
+                        if (group.Files.Any(f => !f.StillMatches() || Db.FindMovie(f.Key)?.FilePath != f.Path))
+                        { w.Warn("파일이 변경되었습니다. 다시 검사하세요."); return; }
+                        bundle = group.Files.Select(f => Db.FindMovie(f.Key)!).ToArray();
+                        w.Finish();
+                    }, "active", null, 32).Space(0, 9));
                 results.Put(Box(card, Card, 9, Line, 13).Space(0, 0, 5, 8));
             }
         }
@@ -105,5 +114,6 @@ public partial class Shell
             ui.State.Text = "직전 결과   ·   " + ui.State.Text;
         }
         if (w.ShowForm() && Db.FindMovie(chosen) is { } movie) OpenMovie(movie);
+        else if (bundle != null) OpenNewGroup(bundle);
     }
 }

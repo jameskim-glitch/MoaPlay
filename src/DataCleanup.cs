@@ -13,7 +13,7 @@ internal static class DataCleanup
         var old = preview.For(mode).OrderBy(f => f.PathName, StringComparer.OrdinalIgnoreCase);
         var fresh = now.For(mode).OrderBy(f => f.PathName, StringComparer.OrdinalIgnoreCase);
         if (preview.Root != now.Root || preview.Movies != now.Movies || preview.History != now.History ||
-            preview.Markers != now.Markers || !preview.Issues.SequenceEqual(now.Issues) ||
+            preview.Watches != now.Watches || preview.QueueSaved != now.QueueSaved || preview.Markers != now.Markers || !preview.Issues.SequenceEqual(now.Issues) ||
             !preview.Missing.SequenceEqual(now.Missing) || !old.SequenceEqual(fresh))
             throw new IOException("확인 화면을 연 뒤 데이터가 바뀌었습니다. 새로 확인한 내용을 검토한 후 다시 시도하세요.");
     }
@@ -33,6 +33,7 @@ internal static class DataCleanup
         if (mode == Cleanup.History)
         {
             int count = db.ChangeHistory(db.Items, WatchChange.Clear);
+            if (db.HasQueue) db.DiscardQueue();
             if (db.Items.Any(m => m.HasHistory))
                 throw new IOException("시청 기록이 일부 남아 있습니다.");
             return new(false, true, 0, $"영상 {count:N0}편의 시청 기록을 지웠습니다. 별점과 북마크는 유지했습니다.");
@@ -118,14 +119,15 @@ internal static class DataCleanup
                 return new(true, clear, erased.Count, details);
             }
 
-            if (mode == Cleanup.Library && (db.Items.Count != 0 || db.Settings.Folders.Count != 0 || db.Settings.SmartLists.Count != 0 || db.Settings.Shelves.Count != 0 || db.Settings.PinnedFolders.Count != 0) ||
+            if (mode == Cleanup.Library && (db.Items.Count != 0 || db.Settings.Folders.Count != 0 || db.Settings.SmartLists.Count != 0 || db.Settings.Shelves.Count != 0 || db.Settings.TitleGroups.Count != 0 || db.Settings.PinnedFolders.Count != 0) ||
+                mode is (Cleanup.Catalog or Cleanup.Library) && (db.Settings.Followed.Count + db.Settings.Wishes.Count > 0 || db.WatchDays > 0) ||
                 mode == Cleanup.Catalog && (db.Book.Profiles.Count != 0 || db.Items.Any(m => m.Online != null)))
                 throw new IOException("정리 후 데이터 확인을 마치지 못했습니다.");
             var bytes = DataInventory.Size(erased.Sum(x => x.Bytes));
             string message = mode switch
             {
                 Cleanup.Library => "라이브러리를 초기화했습니다. 설정과 자막 사본, 백업은 남겨 두었습니다.",
-                Cleanup.Catalog => "FANZA에서 받은 정보와 출연작 캐시를 지웠습니다. 직접 편집한 정보는 보존했습니다.",
+                Cleanup.Catalog => "FANZA 정보, 관심 배우와 찜, 출연작 캐시를 지웠습니다. 직접 편집한 정보는 보존했습니다.",
                 Cleanup.Backups => $"확인한 백업 {erased.Count:N0}개를 삭제했습니다.  ·  {bytes}",
                 _ => $"파일 {erased.Count:N0}개를 정리했습니다.  ·  {bytes}"
             };

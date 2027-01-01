@@ -45,13 +45,15 @@ public partial class Shell : FrameWindow
     bool suppress, ready, closing;
     internal bool RestartRequired { get; private set; }
     internal bool MaintenanceActive { get; private set; }
-    internal bool CanMaintain => !SavingBackup && !closing && !RestartRequired && PendingInstall == null && importing == null && !Jobs.Busy && !CatalogJobs.Busy && PlayerWindow == null;
+    internal bool CanMaintain => !SavingBackup && !closing && !RestartRequired && PendingInstall == null && importing == null && !Jobs.Busy && !CatalogJobs.Busy && watchRefresh == null && PlayerWindow == null;
     internal string MaintenanceHint => SavingBackup ? "자동 백업을 마친 뒤 다시 시도하세요." : PlayerWindow != null ? "재생 창을 닫고 다시 시도해 주세요." :
         "폴더 스캔, 자막 작업과 작품 정보 조회를 마치거나 중지한 후 다시 시도해 주세요.";
     int page;
     internal List<Movie> VisibleItems = [];
     internal List<BookmarkEntry> VisibleBookmarks = [];
-    int ResultCount => Scope == Section.Bookmarks ? VisibleBookmarks.Count : VisibleItems.Count;
+    internal List<Movie> CardItems = [];
+    internal bool FoldCards => Pref.CollapseGroups && !selectingCaptions && Scope is not (Section.Offline or Section.Bookmarks) && shelfId == "" && activeSmart == null;
+    int ResultCount => Scope == Section.Bookmarks ? VisibleBookmarks.Count : CardItems.Count;
     internal CancellationTokenSource? importing;
     CancellationTokenSource tilesLife = new();
     internal CaptionTasks Jobs;
@@ -85,6 +87,7 @@ public partial class Shell : FrameWindow
         nav.Margin = new(13, 15, 13, 0);
         var sideHeader = nav.Put(Txt("라이브러리", 12, Dim, true).Space(12, 6, 0, 11));
         Nav(Section.All, "전체 영상", "grid");
+        Nav(Section.Inbox, "최근 추가", "plus");
         Nav(Section.Watching, "이어보기", "clock");
         AddHistoryButton();
         Nav(Section.Unwatched, "안 본 영상", "new");
@@ -94,16 +97,29 @@ public partial class Shell : FrameWindow
         Nav(Section.Rated, "별점 준 영상", "star");
         Nav(Section.Captioned, "자막 있는 영상", "cc");
         AddTool("자막 작업 기록", "clock", ReportList);
-        AddTool("내 컬렉션", "library", () => OpenShelves(Scope == Section.Bookmarks));
+        var pairs = new List<System.Windows.Controls.Primitives.UniformGrid>();
+        var originalButtons = new Dictionary<Button, object>();
+        void Pair(Button first, Button second)
+        {
+            nav.Children.Remove(first);
+            nav.Children.Remove(second);
+            var row = nav.Put(new System.Windows.Controls.Primitives.UniformGrid { Columns = 1 });
+            pairs.Add(row);
+            foreach (var button in new[] { first, second })
+            {
+                originalButtons.Add(button, button.Content);
+                row.Put(button);
+            }
+        }
+        Pair(AddTool("작품 묶음", "copies", ManageGroups),
+            AddTool("내 컬렉션", "library", () => OpenShelves(Scope == Section.Bookmarks)));
         AddTool("스마트 재생목록", "playlist", OpenSmartLists);
         var sideDivider = nav.Put(Rule().Space(10, 18, 10, 17));
         var browseLabel = nav.Put(Txt("찾아보기", 12, Dim, true).Space(12, 0, 0, 10));
-        IndexButton("배우", "person");
-        IndexButton("태그", "tag");
-        IndexButton("폴더", "folder");
-        IndexButton("제작사", "library");
-        AddTool("대사 검색", "search", SearchDialogue);
-        AddTool("중복 영상 검사", "copies", FindDuplicates);
+        watchTool = AddTool("관심 배우·찜", "heart", ShowWatchList);
+        Pair(IndexButton("배우", "person"), IndexButton("태그", "tag"));
+        Pair(IndexButton("폴더", "folder"), IndexButton("제작사", "library"));
+        Pair(AddTool("대사 검색", "search", SearchDialogue), AddTool("중복 영상 검사", "copies", FindDuplicates));
         Nav(Section.Offline, "연결 끊긴 영상", "alert");
         void ArrangeNavigation()
         {
@@ -112,6 +128,25 @@ public partial class Shell : FrameWindow
             int count = nav.Children.OfType<Button>().Count(b => b.Visibility == Visibility.Visible);
             if (space <= 0 || count == 0)
                 return;
+            bool twoColumns = space < 48 + 26 * (count + 2 * pairs.Count);
+            count += pairs.Count * (twoColumns ? 1 : 2);
+            foreach (var pair in pairs) pair.Columns = twoColumns ? 2 : 1;
+            foreach (var (button, original) in originalButtons)
+            {
+                if (twoColumns && button.Content == original)
+                {
+                    string name = AutomationProperties.GetName(button);
+                    button.Content = Txt(name == "중복 영상 검사" ? "중복 검사" : name, 13.5, Soft, true);
+                    button.Padding = new(1, 0, 1, 0);
+                    button.HorizontalContentAlignment = HorizontalAlignment.Center;
+                }
+                else if (!twoColumns && button.Content != original)
+                {
+                    button.Content = original;
+                    button.Padding = new(12, 0, 12, 0);
+                    button.HorizontalContentAlignment = HorizontalAlignment.Left;
+                }
+            }
             bool compact = space < 116 + 44 * count;
             bool tight = space < 72 + 26 * count;
             sideHeader.ShowIf(!tight);
@@ -122,10 +157,12 @@ public partial class Shell : FrameWindow
             browseLabel.Margin = new(12, 0, 0, compact ? 6 : 10);
             double gap = compact ? space < 72 + 28 * count ? 0 : 2 : 3;
             double row = compact ? Math.Clamp(Math.Floor((space - (tight ? 9 : 72)) / count) - gap, 25, 41) : 41;
-            foreach (var entry in nav.Children.OfType<Button>())
+            foreach (var entry in nav.Children.OfType<Button>().Concat(originalButtons.Keys))
             {
                 entry.Height = row;
-                entry.Margin = new(0, 0, 0, gap);
+                bool paired = twoColumns && originalButtons.ContainsKey(entry);
+                entry.Margin = paired ? new(1, 0, 1, gap) : new(0, 0, 0, gap);
+                if (paired) entry.BorderThickness = new(0);
             }
         }
         navigationArea.SizeChanged += (_, _) => ArrangeNavigation();
@@ -222,7 +259,8 @@ public partial class Shell : FrameWindow
         AllowDrop = true;
         DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
         Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] input) Add(input); };
-        Loaded += (_, _) => { ready = true; Refresh(); };
+        folderTick.Tick += PollFolders;
+        Loaded += (_, _) => { ready = true; Refresh(); WatchBadge(); StartWatchTimer(); };
         Closing += (_, e) =>
         {
             if (Countdown != null) CancelPowerOff("모아플레이 종료를 선택해 PC 종료를 취소했습니다.");
@@ -252,6 +290,9 @@ public partial class Shell : FrameWindow
             }
             if (!ClosePlayback()) { e.Cancel = true; return; }
             closing = true;
+            watchTimer.Stop();
+            watchRefresh?.Cancel();
+            ResetFolderFeed();
             SetAwake(false);
             StopUpdates();
             importing?.Cancel();
@@ -298,18 +339,20 @@ public partial class Shell : FrameWindow
         pages[id] = (b, title, num, icon);
         AutomationProperties.SetName(b, text);
     }
-    void IndexButton(string text, string icon)
+    Button IndexButton(string text, string icon)
     {
         var b = nav.Put(ActionBtn(icon, text, () => Browse(text), "ghost", 41).Space(0, 0, 0, 3));
         b.HorizontalContentAlignment = HorizontalAlignment.Left;
         b.Padding = new(12, 0, 12, 0);
         indexBtns[text] = b;
+        return b;
     }
-    void AddTool(string text, string icon, Action action)
+    Button AddTool(string text, string icon, Action action)
     {
         var b = nav.Put(ActionBtn(icon, text, action, "ghost", 41).Space(0, 0, 0, 3));
         b.HorizontalContentAlignment = HorizontalAlignment.Left;
         b.Padding = new(12, 0, 12, 0);
+        return b;
     }
     Border BuildFilters()
     {

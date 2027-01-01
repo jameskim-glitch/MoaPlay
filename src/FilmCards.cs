@@ -127,6 +127,23 @@ internal sealed partial class FilmWindow
             void Pin() => button.Margin = new(0, Math.Max(4, frame.ActualHeight - 38), 10, 0);
             frame.SizeChanged += (_, _) => Pin();
         }
+        var wish = card.Put(Btn("", null, "chip", null, 28).At(HorizontalAlignment.Right, VerticalAlignment.Top).Space(0, 8, 8));
+        wish.Padding = new(8, 1, 8, 1);
+        wish.FontSize = 12.5;
+        wish.Background = Paint("#EF101720");
+        void PaintWish()
+        {
+            bool saved = db.Wished(row.Entry.Id);
+            wish.Content = saved ? "♥ 찜" : "♡ 찜";
+            wish.Foreground = Paint(saved ? Green : White);
+            wish.Hint(row.Code + (saved ? " 찜 해제" : " 찜하기"));
+        }
+        wish.Click += (_, _) =>
+        {
+            try { db.Wish(row.Entry, !db.Wished(row.Entry.Id)); PaintWish(); }
+            catch (Exception ex) { WarningText(ex.Message); }
+        };
+        PaintWish();
         _ = Picture(row, poster, ct);
         return card;
     }

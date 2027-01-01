@@ -1,14 +1,15 @@
 namespace MoaPlay;
 
-internal sealed record VideoLocation(string PathName, long Size, long Stamp);
-internal sealed record LinkMatch(string Key, string Title, string OldPath, VideoLocation? Target, bool Confident, string Reason);
+internal sealed record VideoLocation(string PathName, long Size, long Stamp, string? Sample = null);
+internal sealed record LinkMatch(string Key, string Title, string OldPath, VideoLocation? Target, bool Confident, string Reason,
+    string? RegisteredKey = null, bool? PreferRegistered = null);
 internal static class LinkRepair
 {
     static readonly StringComparer Same = StringComparer.OrdinalIgnoreCase;
     internal static List<LinkMatch> Find(Movie[] library, string folder, IProgress<double> progress, CancellationToken token)
     {
         var missing = new List<Movie>();
-        var taken = library.Select(m => m.FilePath).ToHashSet(Same);
+        var taken = library.ToDictionary(m => m.FilePath, Same);
         for (int i = 0; i < library.Length; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -28,7 +29,7 @@ internal static class LinkRepair
         foreach (var path in Directory.EnumerateFiles(Path.GetFullPath(folder), "*", options))
         {
             token.ThrowIfCancellationRequested();
-            if (!Scanner.Video(path) || taken.Contains(path)) continue;
+            if (!Scanner.Video(path)) continue;
             try
             {
                 var info = new FileInfo(path);
@@ -43,25 +44,55 @@ internal static class LinkRepair
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
+        var bySize = byStamp.Values.SelectMany(x => x).ToLookup(v => v.Size);
+        var sampled = new Dictionary<string, string?>(Same);
+        string? Fingerprint(VideoLocation location)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!sampled.TryGetValue(location.PathName, out var sample))
+                sampled[location.PathName] = sample = MediaIdentity.Sample(location.PathName, location.Size, location.Stamp);
+            return sample;
+        }
         List<LinkMatch> results = [];
         foreach (var film in missing)
         {
             token.ThrowIfCancellationRequested();
-            var sameName = byName.GetValueOrDefault(Path.GetFileName(film.FilePath)) ?? [];
+            var sameName = byName.GetValueOrDefault(Path.GetFileName(film.LastPath)) ?? [];
             var matches = sameName.Where(v => film.Size <= 0 || v.Size == film.Size).ToArray();
             bool exact = matches.Length > 0 && film.Size > 0;
+            bool verified = film.FileSample != null;
+            if (verified)
+            {
+                matches = matches.Where(v => Fingerprint(v) == film.FileSample).ToArray();
+                exact = matches.Length > 0;
+                if (!exact)
+                    matches = bySize[film.Size].Where(v => Fingerprint(v) == film.FileSample).ToArray();
+            }
+            else if (matches.Length == 0 && film.Stamp > 0 && film.Size > 0)
+                matches = (byStamp.GetValueOrDefault((film.Size, film.Stamp)) ?? [])
+                    .Where(v => Same.Equals(Path.GetExtension(v.PathName), Path.GetExtension(film.LastPath))).ToArray();
             if (matches.Length > 1 && film.Stamp > 0)
             {
                 var precise = matches.Where(v => v.Stamp == film.Stamp).ToArray();
                 if (precise.Length == 1) matches = precise;
             }
-            if (matches.Length == 0 && film.Stamp > 0 && film.Size > 0)
-                matches = (byStamp.GetValueOrDefault((film.Size, film.Stamp)) ?? [])
-                    .Where(v => Same.Equals(Path.GetExtension(v.PathName), Path.GetExtension(film.FilePath))).ToArray();
-            string reason = matches.Length == 0 ? sameName.Count > 0 ? "용량 불일치" : "찾지 못함" :
-                matches.Length > 1 ? "후보가 여러 개" : exact ? "파일명·용량 일치" :
-                film.Size <= 0 ? "파일명만 일치 · 직접 확인" : "용량·수정 시각 일치 · 이름 변경";
-            results.Add(new(film.Key, film.DisplayTitle, film.FilePath, matches.Length == 1 ? matches[0] : null, exact && matches.Length == 1, reason));
+            VideoLocation? target = matches.Length == 1 ? matches[0] with { Sample = Fingerprint(matches[0]) } : null;
+            var registered = target == null ? null : taken.GetValueOrDefault(target.PathName);
+            string reason = matches.Length == 0 ? sameName.Count > 0 ? "내용 또는 용량 불일치" : "찾지 못함" :
+                matches.Length > 1 ? "후보가 여러 개" : verified ? exact ? "파일명·내용 표본 일치" : "내용 표본 일치 · 이름 변경" :
+                exact ? "파일명·용량 일치" : film.Size <= 0 ? "파일명만 일치 · 직접 확인" : "용량·수정 시각 일치 · 이름 변경";
+            if (registered != null)
+            {
+                reason = "이미 등록됨 · 병합 확인   /   " + reason;
+                if (registered.NeedsFileCheck || registered.DetachedFrom != null || target!.Sample == null ||
+                    registered.FileSample != null && registered.FileSample != target.Sample)
+                {
+                    reason = "등록된 파일이 바뀌었습니다. 다시 스캔하세요.";
+                    target = null;
+                }
+            }
+            results.Add(new(film.Key, film.DisplayTitle, film.FilePath, target,
+                (exact || verified) && target != null && registered == null, reason, registered?.Key));
         }
         var conflicts = results.Where(r => r.Target != null).GroupBy(r => r.Target!.PathName, Same)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(Same);
@@ -76,7 +107,8 @@ internal static class LinkRepair
             throw new IOException("원래 위치나 선택한 후보를 확인하세요.");
         var file = new FileInfo(match.Target.PathName);
         if (!file.Exists || file.Length != match.Target.Size || file.LastWriteTimeUtc.Ticks != match.Target.Stamp ||
-            file.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            file.Attributes.HasFlag(FileAttributes.ReparsePoint) || match.Target.Sample != null &&
+            MediaIdentity.Sample(file.FullName, file.Length, file.LastWriteTimeUtc.Ticks) != match.Target.Sample)
             throw new IOException("검사 후 대상이 변경됐습니다. 다시 검사하세요.");
     }
 
@@ -86,7 +118,7 @@ internal static class LinkRepair
         var result = movie.Copy();
         string previous = Path.GetDirectoryName(movie.FilePath)!;
         string current = Path.GetDirectoryName(path)!;
-        string oldStem = Path.GetFileNameWithoutExtension(movie.FilePath);
+        string oldStem = Path.GetFileNameWithoutExtension(movie.LastPath);
         string newStem = Path.GetFileNameWithoutExtension(path);
         string Relink(string file)
         {
@@ -116,6 +148,9 @@ internal static class LinkRepair
         result.Unavailable = false;
         result.Size = match.Target.Size;
         result.Stamp = match.Target.Stamp;
+        result.FileSample = match.Target.Sample;
+        result.DetachedFrom = null;
+        result.NeedsFileCheck = false;
         return result;
     }
 }
@@ -178,9 +213,10 @@ public sealed partial class Library
 
     internal int RelinkMany(IReadOnlyList<LinkMatch> matches, IReadOnlyCollection<FolderMove>? approved = null)
     {
-        var reserved = Items.Select(m => m.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var reserved = Items.ToDictionary(m => m.FilePath, StringComparer.OrdinalIgnoreCase);
+        var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var index = new FolderIndex();
-        var movies = new List<(Movie Current, Movie Updated, Dictionary<string, string> Map)>();
+        var movies = new List<(Movie Current, Movie Updated, Dictionary<string, string> Map, Movie? Other)>();
         if (matches.Select(m => m.Key).Distinct().Count() != matches.Count)
             throw new InvalidDataException("같은 영상이 두 번 선택되었습니다.");
         var pending = PendingCaptions().Select(r => r.Key).ToHashSet();
@@ -188,34 +224,77 @@ public sealed partial class Library
         {
             LinkRepair.Validate(match);
             var current = FindMovie(match.Key);
+            var target = match.Target!;
+            var registered = reserved.GetValueOrDefault(target.PathName);
             if (current == null || current.FilePath != match.OldPath || pending.Contains(match.Key) ||
-                current.Size > 0 && current.Size != match.Target!.Size || !reserved.Add(match.Target!.PathName))
-                throw new InvalidDataException("목록에서 이미 사용 중이거나 바뀐 영상이 있습니다. 다시 검사하세요.");
-            var remap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            movies.Add((current, LinkRepair.Copy(current, match, index, remap), remap));
+                current.Size > 0 && current.Size != target.Size || !claimed.Add(target.PathName) ||
+                current.FileSample != null && target.Sample != current.FileSample || registered?.Key != match.RegisteredKey ||
+                registered != null && (registered.NeedsFileCheck || registered.DetachedFrom != null || registered.Key == current.Key ||
+                    pending.Contains(registered.Key) || match.PreferRegistered == null || target.Sample == null ||
+                    registered.Size > 0 && registered.Size != target.Size ||
+                    registered.FileSample != null && target.Sample != registered.FileSample))
+                throw new InvalidDataException("목록이나 영상이 바뀌었거나 병합 확인이 필요합니다. 자막 대기 항목도 확인하세요.");
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var updated = LinkRepair.Copy(current, match, index, map);
+            if (registered != null) MergeRecord(updated, registered, match.PreferRegistered == true);
+            movies.Add((current, updated, map, registered));
         }
         var repoint = approved is { Count: > 0 } ? RepointFolders(matches, approved) : null;
-        using var tx = db.BeginTransaction();
-        if (repoint != null) StageSettings(tx, repoint);
-        foreach (var (current, updated, map) in movies)
+        var merged = movies.Where(x => x.Other != null).ToDictionary(x => x.Other!.Key, x => x.Current.Key);
+        var groups = merged.Count == 0 ? Settings.TitleGroups : TitleGroup.Remap(Settings.TitleGroups, merged.ToDictionary(x => x.Key, x => (string?)x.Value));
+        var shelves = merged.Count == 0 ? Settings.Shelves : Settings.Shelves.Select(s => s with
         {
-            Save(updated, tx);
+            Items = s.Items.Select(e => e with { Key = merged.GetValueOrDefault(e.Key, e.Key) }).Distinct().ToArray()
+        }).ToList();
+        void Apply(Preferences p)
+        {
+            repoint?.Invoke(p);
+            if (merged.Count != 0) { p.Shelves = shelves; p.TitleGroups = groups; }
+        }
+        var queue = RemapQueue(merged);
+        var batch = Guid.NewGuid().ToString("N");
+        using var tx = db.BeginTransaction();
+        if (repoint != null || merged.Count > 0) StageSettings(tx, Apply);
+        if (queue != null)
+        {
+            var order = queue.Order;
+            PutLocal("queue", order, tx: tx);
+            PutLocal("queue-cursor", new QueueCursor(order.Current.Key, order.Index, queue.Position), tx: tx);
+        }
+        var nextPolicy = repoint != null ? LocalFolders.Remap(approved!) : LocalFolders;
+        if (repoint != null) PutLocal("folder-detection", nextPolicy, tx: tx);
+        if (repoint != null && merged.Count == 0)
+        {
+            var next = Settings.Snapshot();
+            repoint(next);
+            RecordEdit(tx, batch, "영상 경로 복구", "folders", "", FolderState.Read(Settings, LocalFolders), FolderState.Read(next, nextPolicy),
+                "등록 폴더와 즐겨찾기, 스마트 재생목록\n" + string.Join("\n", approved!.Select(a => a.Old + "  →  " + a.Target)));
+        }
+        foreach (var (current, updated, map, other) in movies)
+        {
             MoveReviewReferences(current, updated, map, tx);
+            if (other != null) AbsorbRegistration(other, updated, tx);
+            else RememberMove(batch, current, updated, map, tx);
+            Save(updated, tx);
         }
         tx.Commit();
-        repoint?.Invoke(Settings);
-        foreach (var (old, updated, _) in movies)
+        Apply(Settings);
+        LocalFolders = nextPolicy;
+        if (queue != null) QueueEpoch++;
+        foreach (var (old, updated, _, other) in movies)
         {
             old.InvalidateCover();
-            old.FilePath = updated.FilePath;
-            old.Size = updated.Size;
-            old.Stamp = updated.Stamp;
-            old.Unavailable = false;
-            old.Tracks = updated.Tracks;
-            old.Subtitle = updated.Subtitle;
-            old.Cover = updated.Cover;
-            old.CoverStamp = updated.CoverStamp;
+            if (other == null) SavedPlace.Read(updated).Put(old);
+            else
+            {
+                other.InvalidateCover();
+                Items[Items.IndexOf(old)] = updated;
+                byKey[updated.Key] = updated;
+                Items.Remove(other);
+                byKey.Remove(other.Key);
+            }
         }
+        ActorsIndex.Invalidate();
         return movies.Count;
     }
 }

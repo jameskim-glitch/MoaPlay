@@ -118,6 +118,7 @@ public partial class Viewer
             Rect bounds = max ? RestoreBounds : new Rect(Left, Top, Width, Height);
             normal = (bounds, max, right.Visibility == Visibility.Visible, Topmost);
             WindowState = WindowState.Normal;
+            queueDrawer.ShowIf(false);
             Mini = true;
             right.ShowIf(false);
             MinWidth = 328;

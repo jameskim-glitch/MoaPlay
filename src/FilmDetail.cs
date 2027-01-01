@@ -64,9 +64,20 @@ internal sealed partial class FilmWindow
             .Select(m => m.Name).Distinct()));
         LineOf("상품 번호", film.Id);
         var genres = s.Body.Put(new WrapPanel().Space(0, 12));
-        var heading = s.Body.Put(GridOf("* a").Space(0, 12));
+        var heading = s.Body.Put(GridOf("* a a").Space(0, 12));
         heading.Put(Txt("작품 소개", 15, White, true));
-        var raw = heading.Put(Btn("일본어 원문", null, "active", null, 29), 1);
+        var wish = heading.Put(Btn(db.Wished(film.Id) ? "찜 해제" : "찜하기", null, "active", null, 29).Space(0, 0, 7), 1);
+        wish.Click += (_, _) =>
+        {
+            try
+            {
+                db.Wish(film, !db.Wished(film.Id));
+                wish.Content = db.Wished(film.Id) ? "찜 해제" : "찜하기";
+                Draw(false);
+            }
+            catch (Exception ex) { s.Warn(ex.Message); }
+        };
+        var raw = heading.Put(Btn("일본어 원문", null, "active", null, 29), 2);
         raw.FontSize = 12.5;
         raw.Padding = new(10, 2, 10, 2);
         var plot = s.Body.Put(Txt("", 14, Soft, false, true).Space(0, 8));

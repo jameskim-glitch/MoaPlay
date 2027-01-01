@@ -167,7 +167,7 @@ public static partial class Media
         return Decode(memory, width);
     }
 
-    public record Thumbnail(BitmapSource? Image, double Duration, int Width, int Height, bool Missing);
+    public record Thumbnail(BitmapSource? Image, double Duration, int Width, int Height, bool Missing, string? Learned = null, bool Replaced = false);
     public static async Task<Thumbnail> LoadCard(Movie m, CancellationToken ct)
     {
         await slots.WaitAsync(ct).ConfigureAwait(false);
@@ -175,6 +175,9 @@ public static partial class Media
         {
             var source = m.FilePath;
             bool exists = File.Exists(source);
+            string? learned = null;
+            if (exists && MediaIdentity.Replaced(m, true, out learned))
+                return new(null, m.Duration, m.Width, m.Height, true, Replaced: true);
             (double duration, int width, int height, bool audio) info = (m.Duration, m.Width, m.Height, false);
             if (info.duration <= 0 && exists)
             {
@@ -226,7 +229,7 @@ public static partial class Media
                 if (img != null)
                     CacheImage(cacheFile, img, ct);
             }
-            return new(img, info.duration, info.width, info.height, !exists);
+            return new(img, info.duration, info.width, info.height, !exists, learned);
         }
         finally { slots.Release(); }
     }

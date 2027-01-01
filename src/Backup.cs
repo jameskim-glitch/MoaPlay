@@ -149,6 +149,8 @@ public static class Archive
                 GlossaryPair = Guid.TryParseExact(t.GlossaryPair, "N", out _) ? t.GlossaryPair : null
             }).ToList();
         }
+        if (backup.Settings.TitleGroups.Any(g => g.Keys.Any(k => !keys.Contains(k))))
+            throw new InvalidDataException("작품 묶음에 누락된 파일이 있습니다.");
         LoadArtwork(backup.People.Photos());
         if (backup.Settings.Folders.Any(f => !Path.IsPathFullyQualified(f)))
             throw new InvalidDataException("폴더 경로가 잘못되었습니다.");
@@ -179,7 +181,7 @@ public partial class Shell
             {
                 note = "백업 위치를 기록하지 못했습니다. 삭제할 때 데이터 관리에서 이 ZIP을 직접 선택해 주세요.";
             }
-            Sheet.Info(parent, "백업 완료", $"영상 정보 {Db.Items.Count:N0}개, 북마크와 반복 구간, 배우 프로필과 활동명 연결, 이미지, 앱에서 만든 자막을 저장했습니다.\n\n{dlg.FileName}\n\n{note}");
+            Sheet.Info(parent, "백업 완료", $"영상 정보 {Db.Items.Count:N0}개, 북마크와 반복 구간, 배우 프로필과 활동명 연결, 작품 묶음과 관심 배우·찜, 이미지, 앱에서 만든 자막을 저장했습니다.\n\n{dlg.FileName}\n\n{note}");
         }
         catch (Exception ex) { Sheet.Info(parent, "백업을 저장하지 못했습니다", ex.Message); }
     }

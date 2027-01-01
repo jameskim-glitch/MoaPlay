@@ -13,6 +13,9 @@ internal sealed class VideoTile : Border
     readonly Shell shell;
     internal readonly Movie Movie;
     readonly bool list;
+    readonly TitleGroup? group;
+    double Progress => group is { Parts: true } && PartPosition.Of(group.Resolve(shell.Db)) is { Total: > 0 } at ?
+        Math.Clamp(at.Elapsed / at.Total, 0, 1) : Movie.Progress;
     internal bool Previewing => hover && (preview != null || live.Source != null);
     readonly Grid cover = GridOf();
     readonly Image photo = new() { Stretch = Stretch.UniformToFill };
@@ -33,12 +36,13 @@ internal sealed class VideoTile : Border
         shell = owner;
         Movie = m;
         list = asList;
+        group = owner.FoldCards ? owner.Db.GroupFor(m.Key) : null;
         ct = token;
         Background = Paint(Card);
         BorderBrush = Paint("#282F3A");
         BorderThickness = new(1);
         CornerRadius = new(11);
-        AutomationProperties.SetName(this, m.DisplayTitle);
+        AutomationProperties.SetName(this, group?.Name ?? m.DisplayTitle);
         var layout = GridOf(list ? "182 * 132 a" : "*", list ? "*" : "a a");
         Child = layout;
         cover.Background = Paint("#212835");
@@ -96,6 +100,17 @@ internal sealed class VideoTile : Border
             hideFromWatching.Background = Paint("#C111151B");
             cover.Put(hideFromWatching.At(HorizontalAlignment.Right, VerticalAlignment.Top).Space(0, 8, 8));
         }
+        Button? groupButton = null;
+        if (group != null)
+        {
+            string text = group.Parts ? $"총 {group.Keys.Length}부" : $"버전 {group.Keys.Length}개";
+            groupButton = cover.Put(Btn(text, () => { StopPreview(); shell.OpenGroup(group); }, "active", null, 25)
+                .At(HorizontalAlignment.Left, VerticalAlignment.Top).Space(!list && m.Captioned ? 54 : 8, 36));
+            groupButton.FontSize = 12;
+            groupButton.Padding = new(8, 2, 8, 2);
+            groupButton.Background = Paint("#EC154A40");
+            groupButton.Hint(group.Kind + " 선택 및 관리");
+        }
         cover.Put(seek.At(HorizontalAlignment.Stretch, VerticalAlignment.Bottom));
         seek.Height = 4;
         seek.Background = Paint("#70676F78");
@@ -105,7 +120,7 @@ internal sealed class VideoTile : Border
         {
             var r = cover.RenderSize;
             cover.Clip = new RectangleGeometry(new Rect(0, 0, r.Width, r.Height), list ? 7 : 10, list ? 7 : 10);
-            played.Width = r.Width * m.Progress;
+            played.Width = r.Width * Progress;
         };
         cover.MouseEnter += (_, e) =>
         {
@@ -136,21 +151,21 @@ internal sealed class VideoTile : Border
         };
         cover.MouseLeftButtonUp += (_, e) =>
         {
-            if (e.Handled || favorite.IsMouseOver || hideFromWatching?.IsMouseOver == true || sceneBadge?.IsMouseOver == true)
+            if (e.Handled || favorite.IsMouseOver || hideFromWatching?.IsMouseOver == true || sceneBadge?.IsMouseOver == true || groupButton?.IsMouseOver == true)
                 return;
             double? start = ratio >= 0 ? ratio * m.Duration : null;
             StopPreview();
             e.Handled = true;
-            shell.OpenMovie(m, false, start);
+            shell.PlayCard(m, start);
         };
         MouseRightButtonUp += (_, e) => { e.Handled = true; StopPreview(); shell.More(m); };
         MouseEnter += (_, _) => BorderBrush = Paint("#47695F");
         MouseLeave += (_, _) => BorderBrush = Paint("#282F3A");
         Unloaded += (_, _) => StopPreview();
         layout.Put(cover);
-        var name = Txt(m.DisplayTitle, list ? 16 : 15, White, true).Hint(m.DisplayTitle);
+        var name = Txt(group?.Name ?? m.DisplayTitle, list ? 16 : 15, White, true).Hint(group?.Name ?? m.DisplayTitle);
         name.Cursor = Cursors.Hand;
-        name.MouseLeftButtonUp += (_, _) => shell.OpenMovie(m);
+        name.MouseLeftButtonUp += (_, _) => shell.PlayCard(m);
         var metadata = shell.ActorLinks(m, list);
         var stars = new Stars(m.Rating, n => shell.SetRating(m, n), list ? 22 : 20);
         var views = Row(Ui.Icon("play", 12, Dim).Space(0, 0, 4), Txt($"{m.Plays:N0}회", 12.5, Soft)).Hint("재생수   ·   " + m.WatchLabel);
@@ -225,7 +240,17 @@ internal sealed class VideoTile : Border
         ((TextBlock)watch.Child).Text = Movie.WatchLabel;
         watch.ShowIf(!shell.SelectingCaptions && Movie.ViewingState != WatchState.Unseen);
         watch.ToolTip = Movie.HasPosition ? "마지막 위치   " + Times.Clock(Movie.Resume) : Movie.WatchLabel;
-        played.Width = cover.ActualWidth * Movie.Progress;
+        played.Width = cover.ActualWidth * Progress;
+        if (group is { Parts: true })
+        {
+            var at = PartPosition.Of(group.Resolve(shell.Db));
+            if (at.Total > 0)
+            {
+                ((TextBlock)time.Child).Text = Times.Clock(at.Total);
+                time.ShowIf(true);
+                time.Hint($"전체 {Times.Clock(at.Total)}   ·   {at.Part + 1}부 {Times.Clock(at.Offset)}부터");
+            }
+        }
     }
     public void Fit(double width, bool last)
     {
@@ -236,6 +261,11 @@ internal sealed class VideoTile : Border
     }
     internal async void BeginLoad()
     {
+        if (Movie.NeedsFileCheck || Movie.DetachedFrom != null)
+        {
+            SetWarning(Movie.NeedsFileCheck ? "교체된 파일 확인" : "이전 영상 · 연결 필요");
+            return;
+        }
         if (loading || ct.IsCancellationRequested)
             return;
         loading = true;
@@ -246,6 +276,17 @@ internal sealed class VideoTile : Border
             if (ct.IsCancellationRequested || !ReferenceEquals(shell.Db.FindMovie(snapshot.Key), Movie)
                 || Movie.FilePath != snapshot.FilePath || Movie.Stamp != snapshot.Stamp || Movie.CoverStamp != snapshot.CoverStamp)
                 return;
+            if (result.Replaced || Movie.NeedsFileCheck || Movie.DetachedFrom != null)
+            {
+                if (!Movie.NeedsFileCheck && Movie.DetachedFrom == null)
+                {
+                    Movie.NeedsFileCheck = Movie.Unavailable = true;
+                    shell.Db.Save(Movie);
+                    shell.FileStateChanged();
+                }
+                SetWarning("교체된 파일 확인");
+                return;
+            }
             photo.Source = result.Image;
             bool changed = Movie.Unavailable != result.Missing;
             if (Movie.Duration > 0 && Movie.Duration != snapshot.Duration)
@@ -255,8 +296,9 @@ internal sealed class VideoTile : Border
                     Width = Movie.Width,
                     Height = Movie.Height
                 };
-            if (Movie.Duration != result.Duration || Movie.Width != result.Width || Movie.Height != result.Height || Movie.Unavailable != result.Missing)
+            if (result.Learned != null || Movie.Duration != result.Duration || Movie.Width != result.Width || Movie.Height != result.Height || Movie.Unavailable != result.Missing)
             {
+                Movie.FileSample ??= result.Learned;
                 Movie.Duration = result.Duration;
                 Movie.Width = result.Width;
                 Movie.Height = result.Height;

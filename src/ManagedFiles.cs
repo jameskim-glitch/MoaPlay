@@ -49,9 +49,11 @@ internal sealed class DataInventory
     internal int OtherFiles { get; private set; }
     internal int Movies { get; }
     internal int History { get; }
+    internal bool QueueSaved { get; }
     internal int Markers { get; }
     internal int Online { get; }
     internal int Profiles { get; }
+    internal int Watches { get; }
     internal int Folders { get; }
     internal int Playlists { get; }
     internal int People { get; }
@@ -71,9 +73,9 @@ internal sealed class DataInventory
 
     internal bool Available(Cleanup mode) => mode switch
     {
-        Cleanup.History => History != 0,
-        Cleanup.Catalog => Online + Profiles != 0 || Files.Any(x => x.Included(mode)),
-        Cleanup.Library => Movies + Folders + People + Playlists != 0 || Files.Any(x => x.Included(mode)),
+        Cleanup.History => History != 0 || QueueSaved,
+        Cleanup.Catalog => Online + Profiles + Watches != 0 || Files.Any(x => x.Included(mode)),
+        Cleanup.Library => Movies + Folders + People + Playlists + Watches != 0 || Files.Any(x => x.Included(mode)),
         Cleanup.Everything => true,
         _ => Files.Any(x => x.Included(mode))
     };
@@ -90,9 +92,11 @@ internal sealed class DataInventory
         var captions = new HashSet<string>(Names);
         var thumbs = new HashSet<string>(Names);
         Movies = db.Items.Count;
+        QueueSaved = db.HasQueue;
         Folders = db.Settings.Folders.Count;
-        Playlists = db.Settings.SmartLists.Count + db.Settings.Shelves.Count;
+        Playlists = db.Settings.SmartLists.Count + db.Settings.Shelves.Count + db.Settings.TitleGroups.Count;
         Profiles = db.Book.Profiles.Count;
+        Watches = db.Settings.Wishes.Count + db.Settings.Followed.Count;
         People = db.Book.Links.Count + db.Book.Edits.Count + Profiles;
         foreach (var movie in db.Items)
         {

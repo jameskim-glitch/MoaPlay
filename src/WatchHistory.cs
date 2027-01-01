@@ -114,6 +114,7 @@ public sealed partial class Library
         var movies = selection.DistinctBy(m => m.Key).Where(m => ReferenceEquals(m, FindMovie(m.Key)) && m.CanChangeHistory(change)).ToArray();
         if (movies.Length == 0)
             return 0;
+        bool forget = change is (WatchChange.Clear or WatchChange.Unseen or WatchChange.Hide) && QueueContains(movies.Select(m => m.Key));
         using var tx = db.BeginTransaction();
         foreach (var m in movies)
         {
@@ -121,7 +122,9 @@ public sealed partial class Library
             copy.ChangeHistory(change);
             Save(copy, tx);
         }
+        if (forget) ClearQueue(tx);
         tx.Commit();
+        if (forget) QueueForgotten();
         foreach (var m in movies)
             m.ChangeHistory(change);
         if (change == WatchChange.Clear)

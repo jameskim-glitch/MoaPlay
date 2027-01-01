@@ -159,7 +159,7 @@ public sealed partial class Movie
     {
         get; set;
     }
-    [JsonIgnore] public string Name => Path.GetFileNameWithoutExtension(FilePath);
+    [JsonIgnore] public string Name => Path.GetFileNameWithoutExtension(LastPath);
     [JsonIgnore] public bool InProgress => ViewingState is WatchState.Watching or WatchState.Rewatching;
     [JsonIgnore] public string LengthLabel => Times.Clock(Duration);
     [JsonIgnore] public string Quality => Height switch { >= 2100 => "4K", >= 1400 => "QHD", >= 1000 => "FHD", >= 700 => "HD", > 0 => $"{Height}p", _ => Path.GetExtension(FilePath).TrimStart('.').ToUpperInvariant() };
@@ -171,6 +171,7 @@ public sealed partial class Movie
     public void Combine(Movie incoming)
     {
         Unavailable = false;
+        if (incoming.FileSample != null) FileSample = incoming.FileSample;
         if (incoming.Cover != Cover || incoming.CoverStamp != CoverStamp || Stamp != incoming.Stamp)
         {
             string oldCache = CacheFile;
@@ -255,7 +256,7 @@ public static class Times
 
 public enum Section
 {
-    All, Watching, Unwatched, Favorites, Captioned, Rated, NoCaption, Offline, Bookmarks, Completed
+    All, Watching, Unwatched, Favorites, Captioned, Rated, NoCaption, Offline, Bookmarks, Completed, Inbox
 }
 public enum Order
 {
@@ -400,6 +401,7 @@ public record Filter(string Query = "", string Actor = "", string Tag = "", int?
     public static bool InSection(Movie v, Section s) => s switch
     {
         Section.Offline => v.Unavailable,
+        Section.Inbox => !v.Unavailable && v.Added >= DateTime.UtcNow.AddDays(-30),
         Section.Bookmarks => v.Scenes.Length != 0,
         Section.Watching => v.OnWatchingList,
         Section.Unwatched => v.ViewingState == WatchState.Unseen,
@@ -491,6 +493,8 @@ public sealed partial class Library : IDisposable
         InitTranslationJournal();
         InitSpeechJournal();
         InitWorkspace();
+        ReadQueueChoice();
+        InitChanges();
         using var cmd = db.CreateCommand();
         cmd.CommandText = "SELECT doc FROM preferences WHERE k='main'";
         if (cmd.ExecuteScalar() is string pref)
@@ -498,6 +502,7 @@ public sealed partial class Library : IDisposable
         CheckTerms(Settings.GenreNames);
         _ = new TranslationTerms(Settings.TranslationTerms);
         Settings.CheckLists();
+        LocalFolders = (Local<FolderPolicy>("folder-detection") ?? FolderPolicy.Off).For(Settings.Folders);
         Words = new Wording(Settings.WordRules);
         ReadBook();
         cmd.CommandText = "SELECT doc FROM items";
@@ -564,7 +569,8 @@ public sealed partial class Library : IDisposable
             if (map.TryGetValue(v.FilePath, out var old))
             {
                 var copy = old.Copy();
-                copy.Combine(v);
+                if (MediaIdentity.Changed(old, v)) { copy.NeedsFileCheck = true; copy.Unavailable = true; }
+                else copy.Combine(v);
                 updates[v.FilePath] = copy;
                 exist++;
             }
@@ -595,35 +601,11 @@ public sealed partial class Library : IDisposable
     }
     public int AddNames(IEnumerable<Movie> selected, string[] actors, string[] tags)
     {
-        var updates = new List<(Movie Old, Movie New)>();
-        using var tx = db.BeginTransaction();
-        foreach (var m in selected.DistinctBy(m => m.Key))
-        {
-            var copy = m.Copy();
-            var absent = actors.Where(name => !m.AllActorNames.Any(alias => Spelling.Compact(alias) == Spelling.Compact(name)));
-            copy.Actors = m.Actors.Concat(absent).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            var additions = tags.Where(t => !m.HasTag(t)).ToArray();
-            if (additions.Length > 0)
-                copy.EditTags([.. m.TagNames, .. additions]);
-            if (copy.Actors.Length == m.Actors.Length && additions.Length == 0)
-                continue;
-            copy.Edited = true;
-            Save(copy, tx);
-            updates.Add((m, copy));
-        }
-        tx.Commit();
-        foreach (var (m, c) in updates)
-        {
-            m.Actors = c.Actors;
-            m.Tags = c.Tags;
-            m.HiddenGenres = c.HiddenGenres;
-            m.Edited = true;
-        }
-        if (updates.Count > 0 && actors.Length > 0)
-            ActorsIndex.Invalidate();
-        return updates.Count;
+        if (actors.Length == 0 && tags.Length == 0) return 0;
+        var request = new NameRequest(NameMode.Add, actors, tags);
+        return ApplyNames(PlanNames(selected, request), request.Caption);
     }
-    public void Reconnect(Movie v, string file)
+    public void Reconnect(Movie v, string file, string? confirmed = null)
     {
         if (!File.Exists(file) || !Scanner.Video(file))
             throw new IOException("재생할 수 있는 영상 파일을 선택하세요.");
@@ -642,9 +624,18 @@ public sealed partial class Library : IDisposable
         copy.Cover = "";
         copy.CoverStamp = 0;
         copy.Size = new FileInfo(file).Length;
-        if (v.Size > 0 && copy.Size != v.Size) copy.AutoChapters = null;
         copy.Stamp = File.GetLastWriteTimeUtc(file).Ticks;
-        Save(copy);
+        copy.FileSample = MediaIdentity.Sample(file, copy.Size, copy.Stamp);
+        if (confirmed != null && confirmed != copy.FileSample) throw new IOException("확인 후 파일이 변경되었습니다. 다시 확인하세요.");
+        if (v.Size > 0 && copy.Size != v.Size || v.FileSample != null && v.FileSample != copy.FileSample) copy.AutoChapters = null;
+        copy.DetachedFrom = null;
+        copy.NeedsFileCheck = false;
+        UpdateWorkspace(tx =>
+        {
+            RememberMove(Guid.NewGuid().ToString("N"), v, copy, [], tx);
+            Save(copy, tx);
+            MoveReviewReferences(v, copy, [], tx);
+        });
         v.FilePath = file;
         v.Unavailable = false;
         v.Subtitle = copy.Subtitle;
@@ -657,12 +648,22 @@ public sealed partial class Library : IDisposable
         v.Width = 0;
         v.Size = copy.Size;
         v.Stamp = copy.Stamp;
+        v.FileSample = copy.FileSample;
+        v.DetachedFrom = null;
+        v.NeedsFileCheck = false;
         v.InvalidateCover();
     }
     public void Remove(Movie v)
     {
         if (!ReferenceEquals(FindMovie(v.Key), v)) return;
+        bool clearQueue = QueueContains([v.Key]);
         var shelves = RemapShelves(v, null);
+        var groups = GroupFor(v.Key) == null ? null : TitleGroup.Remap(Settings.TitleGroups, new() { [v.Key] = null });
+        void RemoveReferences(Preferences p)
+        {
+            if (shelves != null) p.Shelves = shelves;
+            if (groups != null) p.TitleGroups = groups;
+        }
         UpdateWorkspace(tx =>
         {
             using var cmd = db.CreateCommand();
@@ -670,9 +671,12 @@ public sealed partial class Library : IDisposable
             cmd.CommandText = "DELETE FROM items WHERE k=$k; DELETE FROM workspace_data WHERE movie=$k";
             cmd.Parameters.AddWithValue("$k", v.Key);
             cmd.ExecuteNonQuery();
-            if (shelves != null) StageSettings(tx, p => p.Shelves = shelves);
+            if (clearQueue) ClearQueue(tx);
+            ForgetChanges(v.Key, tx);
+            if (shelves != null || groups != null) StageSettings(tx, RemoveReferences);
         });
-        if (shelves != null) Settings.Shelves = shelves;
+        RemoveReferences(Settings);
+        if (clearQueue) QueueForgotten();
         Items.Remove(v);
         byKey.Remove(v.Key);
         ActorsIndex.Invalidate();
@@ -683,6 +687,9 @@ public sealed partial class Library : IDisposable
         data.People.Check();
         _ = new TranslationTerms(data.Settings.TranslationTerms);
         data.Settings.CheckLists();
+        var incomingKeys = data.Movies.Select(m => m.Key).ToHashSet();
+        if (data.Settings.TitleGroups.Any(g => g.Keys.Any(k => !incomingKeys.Contains(k))))
+            throw new InvalidDataException("작품 묶음에 누락된 파일이 있습니다.");
         var nextWords = new Wording(data.Settings.WordRules);
         using var tx = db.BeginTransaction();
         using var cmd = db.CreateCommand();
@@ -695,11 +702,20 @@ public sealed partial class Library : IDisposable
             Save(movie, tx);
         cmd.CommandText = "DELETE FROM workspace_data WHERE movie<>'' AND movie NOT IN (SELECT k FROM items)";
         cmd.ExecuteNonQuery();
+        ClearQueue(tx);
+        DeleteLocal("release-interval", tx: tx);
+        DeleteLocal("actor-releases", tx: tx);
+        var policy = LocalFolders.For(data.Settings.Folders);
+        PutLocal("folder-detection", policy, tx: tx);
+        cmd.CommandText = "DELETE FROM library_edits";
+        cmd.ExecuteNonQuery();
         tx.Commit();
+        QueueForgotten();
         CoverCache.Clear();
         Items.Clear();
         Items.AddRange(data.Movies);
         byKey.Clear();
+        LocalFolders = policy;
         Settings = data.Settings;
         Book = data.People;
         Words = nextWords;

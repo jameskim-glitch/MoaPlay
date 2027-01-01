@@ -7,7 +7,7 @@ internal sealed class CatalogTasks(Library db, IProductSource source)
     internal IProfileSource? Profiles => source as IProfileSource;
     internal IFilmSource? Films => source as IFilmSource;
     sealed record Target(string Id, string Path, string Code, bool Fixed, WorkInfo? Before);
-    sealed record Job(ProductNumber Number, Target[] Files, bool Force, bool Translate, bool Genres, bool GenreOnly, bool Repair);
+    sealed record Job(ProductNumber Number, Target[] Files, bool Force, bool Translate, bool Genres, bool GenreOnly, bool Repair, string Batch);
     sealed record PendingJob(Job Job, WorkInfo Value, Dictionary<string, WorkInfo> Attached);
     readonly Queue<Job> queue = new();
     readonly HashSet<string> queued = new(StringComparer.OrdinalIgnoreCase);
@@ -55,12 +55,13 @@ internal sealed class CatalogTasks(Library db, IProductSource source)
     {
         if (active?.IsCancellationRequested == true)
             return 0;
+        var batch = Guid.NewGuid().ToString("N");
         var plans = list.DistinctBy(m => m.Key).Where(m => !queued.Contains(m.Key))
             .Where(m => repair ? m.CanRepair : !genreOnly || m.NeedsGenres)
             .Select(m => (Item: m, Number: genreOnly || repair ? ProductIds.Input("cid=" + m.Online!.ProductId) : ProductIds.For(m)))
             .Where(p => p.Number != null && (allowUnrecognized || p.Number.Auto || p.Item.CodeFixed))
             .GroupBy(x => (x.Number!.Key, repair ? x.Item.Online?.TitleJa : null, repair ? x.Item.Online?.PlotJa : null,
-                repair && db.Words.Repair(x.Item.Online!.TitleJa, x.Item.Online!.TitleKo), repair && db.Words.Repair(x.Item.Online!.PlotJa, x.Item.Online!.PlotKo))).Select(g => new Job(g.First().Number!, g.Select(p => new Target(p.Item.Key, p.Item.FilePath, p.Item.Code, p.Item.CodeFixed, p.Item.Online)).ToArray(), force, repair || translate && !genreOnly, !repair && (genreOnly || db.Settings.GenreTags), !repair && genreOnly, repair)).ToArray();
+                repair && db.Words.Repair(x.Item.Online!.TitleJa, x.Item.Online!.TitleKo), repair && db.Words.Repair(x.Item.Online!.PlotJa, x.Item.Online!.PlotKo))).Select(g => new Job(g.First().Number!, g.Select(p => new Target(p.Item.Key, p.Item.FilePath, p.Item.Code, p.Item.CodeFixed, p.Item.Online)).ToArray(), force, repair || translate && !genreOnly, !repair && (genreOnly || db.Settings.GenreTags), !repair && genreOnly, repair, batch)).ToArray();
         if (plans.Length == 0)
             return 0;
         if (!Busy)
@@ -161,7 +162,7 @@ internal sealed class CatalogTasks(Library db, IProductSource source)
             m.Online.Validate();
             if (m.MatchNote.StartsWith(GenreIssue, StringComparison.Ordinal))
                 m.MatchNote = "";
-        });
+        }, job.Batch);
     }
     void SetIssue(Movie movie, Job job, string error)
     {
@@ -397,7 +398,7 @@ internal sealed class CatalogTasks(Library db, IProductSource source)
                                 {
                                     TitleKo = db.Words.Repair(before.TitleJa, before.TitleKo) && t != "" ? t : before.TitleKo,
                                     PlotKo = db.Words.Repair(before.PlotJa, before.PlotKo) && p != "" ? p : before.PlotKo
-                                });
+                                }, pending.Job.Batch);
                                 if (db.Words.Repair(before.TitleJa, before.TitleKo) && t == "" || db.Words.Repair(before.PlotJa, before.PlotKo) && p == "")
                                     Partial++;
                                 Updated++;

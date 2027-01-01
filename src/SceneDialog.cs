@@ -326,6 +326,7 @@ public partial class Viewer
             more.Click += (_, _) => { page++; Render(); };
             search.TextChanged += (_, _) => { page = 0; Render(); };
             win.Body.Put(Txt("썸네일 클릭  바로 재생     B  빠른 저장     Ctrl+← / →  이전·다음 북마크     R  구간 반복", 12.5, Dim, false, true).Space(2, 11));
+            win.Option("장면 한눈에 보기   T", () => Choose(OpenOverview), false, "active");
             win.Option("닫기");
             Render();
             win.ShowForm();

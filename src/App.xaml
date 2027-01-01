@@ -243,6 +243,16 @@
     </StackPanel>
    </Grid>
   </DataTemplate>
+  <DataTemplate x:Key="QueueTemplate">
+   <Grid Margin="0,3" ToolTip="{Binding Name}">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="37"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <TextBlock Text="{Binding Number}" Foreground="{Binding Ink}" FontSize="12" VerticalAlignment="Center"/>
+    <StackPanel Grid.Column="1">
+     <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="{Binding Ink}" TextTrimming="CharacterEllipsis"/>
+     <TextBlock Text="{Binding Detail}" Margin="0,5,0,0" FontSize="12" Foreground="#A2AFBF" TextTrimming="CharacterEllipsis"/>
+    </StackPanel>
+   </Grid>
+  </DataTemplate>
   <DataTemplate x:Key="CaptionTemplate">
    <Grid Margin="0,3">
     <Grid.ColumnDefinitions><ColumnDefinition Width="75"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>

@@ -128,16 +128,16 @@ public sealed partial class Movie
     // The synopsis can span several hundred Japanese and Korean characters.
     // Normalize once per version of the text rather than once per search keystroke.
     readonly record struct SearchKey(string Path, string Title, string Code, string Studio, string Plot,
-        bool Fixed, bool Keep, string[] Actors, string[] Tags, string[] Hidden, Dictionary<string, string[]> Aliases, WorkInfo? Info, string[] Excluded, IReadOnlyDictionary<string, string>? Terms, TagCatalog? TagRules, ActorDirectory? Directory, int DirectoryRevision, Wording Rules, SceneMark[]? Marks);
+        bool Fixed, bool Keep, string[] Actors, string[] Tags, string[] Hidden, Dictionary<string, string[]> Aliases, WorkInfo? Info, string[] Excluded, IReadOnlyDictionary<string, string>? Terms, TagCatalog? TagRules, ActorDirectory? Directory, int DirectoryRevision, Wording Rules, SceneMark[]? Marks, string? WorkGroup);
     SearchKey indexed;
     string? searchable;
     string movieText = "";
     internal string SearchText(bool includeScenes = true)
     {
-        var current = new SearchKey(FilePath, Title, Code, Studio, Description, TitleFixed, KeepWording, Actors, Tags, HiddenCredits, Aliases, Online, HiddenGenres, GenreNames, Options?.Tags, DirectoryIndex, DirectoryIndex?.Revision ?? 0, Words, Bookmarks);
+        var current = new SearchKey(FilePath, Title, Code, Studio, Description, TitleFixed, KeepWording, Actors, Tags, HiddenCredits, Aliases, Online, HiddenGenres, GenreNames, Options?.Tags, DirectoryIndex, DirectoryIndex?.Revision ?? 0, Words, Bookmarks, Options?.GroupFor(Key)?.Name);
         if (searchable != null && indexed == current)
             return includeScenes ? searchable : movieText;
-        string?[] fields = [DisplayTitle,Title,Code,Name,DisplayStudio,Online?.Maker,Online?.TitleJa,Online?.TitleKo,
+        string?[] fields = [DisplayTitle,Title,Code,Name,current.WorkGroup,DisplayStudio,Online?.Maker,Online?.TitleJa,Online?.TitleKo,
             Online?.ProductId,Online?.SourceCode,Description,Online?.PlotJa,Online?.PlotKo,DisplayPlot,
             Words.Clean(Online?.TitleJa??""),Words.Clean(Online?.PlotJa??""),Online==null?"":Words.Title(Online),Online==null?"":Words.Plot(Online)];
         var words = fields.Concat(AllActorNames).Concat(AllTagNames).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal);
@@ -186,13 +186,26 @@ public sealed partial class Movie
 }
 public sealed partial class Library
 {
-    internal void ModifyInfo(Movie movie, Action<Movie> modify)
+    internal void ModifyInfo(Movie movie, Action<Movie> modify, string? batch = null)
     {
         if (!ReferenceEquals(FindMovie(movie.Key), movie))
             throw new InvalidOperationException("목록이 변경되었습니다. 다시 열어주세요.");
         var copy = movie.Copy();
         modify(copy);
-        Save(copy);
+        UpdateWorkspace(tx =>
+        {
+            Save(copy, tx);
+            if (movie.Online != null && copy.Online == null)
+                ForgetChanges(movie.Key, tx);
+            else if (copy.Online != movie.Online || movie.HiddenGenres != copy.HiddenGenres || movie.PreferOnlineCover != copy.PreferOnlineCover)
+            {
+                string Describe(Movie m) => m.Online is { } info ?
+                    $"{info.RawTitle}   ·   출연 {info.Cast.Length}명   ·   장르 {info.Genres.Length}개" : "조회 정보 없음";
+                RecordEdit(tx, batch ?? Guid.NewGuid().ToString("N"), "작품 정보 갱신", "info", movie.Key,
+                    SavedCatalog.Read(movie), SavedCatalog.Read(copy), movie.DisplayTitle + "\n" + Describe(movie) + "  →  " + Describe(copy));
+            }
+        });
+        if (!movie.SameCreditSources(copy)) ActorsIndex.Invalidate();
         if (copy.Online?.ImageKey != movie.Online?.ImageKey || copy.PreferOnlineCover != movie.PreferOnlineCover)
             movie.InvalidateCover();
         movie.CopyInfo(copy);

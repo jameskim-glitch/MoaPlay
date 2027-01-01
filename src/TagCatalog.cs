@@ -164,7 +164,19 @@ public sealed partial class Library
                 return plan with { Criteria = f };
             }).ToList();
         }
-        CommitSettings(p => { p.GenreNames = terms; p.Tags = tags; p.SmartLists = plans; });
+        var nextTags = new SavedTags(terms, tags, plans);
+        var touched = tags.Rules.Keys.Union(Settings.Tags.Rules.Keys)
+            .Where(k => tags.Rules.GetValueOrDefault(k) != Settings.Tags.Rules.GetValueOrDefault(k))
+            .Select(k => $"{Settings.Tags.Label(k, k)}  →  {tags.Label(k, k)}{(tags.IsHidden(k) ? "  ·  숨김" : "")}")
+            .Concat(terms.Keys.Union(Settings.GenreNames.Keys).Where(k => terms.GetValueOrDefault(k) != Settings.GenreNames.GetValueOrDefault(k))
+                .Select(k => $"{Settings.GenreNames.GetValueOrDefault(k, k)}  →  {terms.GetValueOrDefault(k, k)}"));
+        UpdateWorkspace(tx =>
+        {
+            StageSettings(tx, nextTags.Put);
+            RecordEdit(tx, Guid.NewGuid().ToString("N"), "태그 관리", "tags", "", SavedTags.Read(Settings),
+                nextTags, "태그 표시와 저장된 조건\n" + string.Join("\n", touched.Take(30)));
+        });
+        nextTags.Put(Settings);
         foreach (var movie in Items) movie.GenreNames = terms;
     }
     internal void StyleTags(IEnumerable<string> sources, string? name, int? color, bool? hidden)
@@ -195,7 +207,15 @@ public sealed partial class Library
             copy.CheckTags();
             changes.Add((movie, copy));
         }
-        UpdateWorkspace(tx => { foreach (var pair in changes) Save(pair.Next, tx); });
+        UpdateWorkspace(tx =>
+        {
+            var batch = Guid.NewGuid().ToString("N");
+            foreach (var (original, next) in changes)
+            {
+                Save(next, tx);
+                RecordEdit(tx, batch, "태그 일괄 제거", "names", original.Key, SavedNames.Read(original), SavedNames.Read(next), NamePreview.Diff(original, next));
+            }
+        });
         foreach (var (movie, copy) in changes)
         {
             movie.Tags = copy.Tags;

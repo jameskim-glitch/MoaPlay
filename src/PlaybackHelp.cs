@@ -28,12 +28,14 @@ public partial class Viewer
             row.Put(Txt(text, 13, Soft, false, true), 1);
         }
         Heading("장면과 구간");
+        Keys("T", "장면 한눈에 보기와 구간 확대");
         Keys("B   /   Ctrl+B", "현재 위치 저장  /  북마크와 챕터 열기");
         Keys("Ctrl + ←  /  →", "이전·다음 북마크로 이동. 북마크가 없으면 챕터 이동");
         Keys("R", "반복 시작점 지정 → 끝점 지정 → 해제");
         Keys("Shift+R   /   Shift+B", "반복 해제  /  현재 구간을 북마크로 저장");
         Keys("Ctrl+R", "선택한 자막 또는 현재 대사 한 줄 반복");
         Heading("이동과 재생");
+        Keys("Q", "재생 대기열 열기 / 접기");
         Keys("Space   /   K", "재생 또는 일시정지");
         Keys("←  /  →   ·   J  /  L", "5초 이동  ·  10초 이동");
         Keys("Shift + ←  /  →", "30초 이동");

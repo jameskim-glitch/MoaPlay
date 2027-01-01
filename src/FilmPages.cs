@@ -66,9 +66,10 @@ internal sealed partial class FilmWindow
                 Films = next;
                 Apply(false);
             }
-            var result = await new FilmLookup(source, cache).Load(actor.FilmIds, force, Offer, job.Token);
+            var result = await new FilmLookup(source, cache, db.ObserveShelf).Load(actor.FilmIds, force, Offer, job.Token);
             if (!closed)
             {
+                home.WatchBadge();
                 await Offer(result);
                 if (!closed)
                     WarningText(result.Notice);

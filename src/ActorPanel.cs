@@ -236,6 +236,31 @@ internal sealed partial class ActorPanel
             releases.Padding = new(12, 1, 12, 2);
             releases.Hint("보유한 영상과 아직 없는 작품을 함께 보기");
         }
+        if (!preview)
+        {
+            var interest = right.Put(GridOf("a *").Space(0, 9));
+            var follow = interest.Put(Btn("", null, "active", null, 30));
+            var status = interest.Put(Txt("", 12.5, Soft, false, true).Space(10), 1);
+            void PaintInterest()
+            {
+                bool on = db.Follows(actor.Key);
+                follow.Content = on ? "관심 배우 해제" : "관심 배우 등록";
+                status.Text = on ? actor.FilmIds.Length == 0 ? "출연작 번호를 연결하면 신작을 확인할 수 있습니다." :
+                    "관심 배우·찜에서 새 출연작을 모아 봅니다." : "관심 배우의 새 출연작을 한곳에서 확인하세요.";
+            }
+            follow.Click += (_, _) =>
+            {
+                try
+                {
+                    if (db.Follows(actor.Key)) db.Unfollow(actor.Key);
+                    else db.Follow(actor);
+                    PaintInterest();
+                    home.WatchBadge();
+                }
+                catch (Exception ex) { Sheet.Warn(ex.Message); }
+            };
+            PaintInterest();
+        }
         if (actor.InfoLine != "")
             right.Put(Txt(actor.InfoLine, 14.5, Soft, true, true).Space(0, 5));
         if (actor.Alternatives.Length > 0)

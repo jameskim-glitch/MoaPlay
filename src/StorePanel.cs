@@ -118,18 +118,21 @@ public partial class Shell
         clearReleases.Hint("조회한 출연작 목록과 임시 표지 및 번역만 지우기");
         clearReleases.Click += async (_, _) =>
         {
-            if (!File.Exists(FilmCache.PathName))
+            if (watchRefresh != null) { sheet.Warn("관심 배우·찜에서 신작 조회를 중지한 뒤 다시 시도하세요."); return; }
+            if (!File.Exists(FilmCache.PathName) && Db.Digests().Length == 0)
             {
                 clearReleases.Content = "저장된 캐시 없음";
                 return;
             }
-            if (!Sheet.Confirm(sheet, "출연작 캐시 비우기", "배우별로 조회한 출연작 목록, 임시 표지와 번역을 지웁니다. 보관함의 영상 정보와 표지, 배우 프로필은 유지됩니다. 다음에 열 때 목록을 다시 받습니다.", "비우기"))
+            if (!Sheet.Confirm(sheet, "출연작 캐시 비우기", "배우별 출연작 목록, 신작 확인 기록, 임시 표지와 번역을 지웁니다. 관심 배우와 찜한 작품은 유지됩니다. 보관함의 영상 정보와 표지, 배우 프로필은 유지됩니다. 다음에 열 때 목록을 다시 받습니다.", "비우기"))
                 return;
             clearReleases.IsEnabled = false;
             try
             {
                 var store = new FilmCache();
                 await Task.Run(store.Clear);
+                Db.DeleteLocal("actor-releases");
+                WatchBadge();
                 clearReleases.Content = "캐시를 비웠습니다";
             }
             catch (Exception ex) { Paths.Log("film-clear", ex); sheet.Warn("출연작 캐시를 지우지 못했습니다. 다시 시도하세요."); clearReleases.IsEnabled = true; }

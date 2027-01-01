@@ -100,7 +100,10 @@ public sealed partial class Library
             Links = Book.Links,
             SavedNames = Book.SavedNames.ToDictionary(p => p.Key, p => p.Value with { Picture = "" })
         };
-        Restore(new CollectionArchive(1, clean, Settings, Paths.Captions) { People = keep });
+        var pref = Settings.Snapshot();
+        pref.Wishes = [];
+        pref.Followed = [];
+        Restore(new CollectionArchive(1, clean, pref, Paths.Captions) { People = keep });
     }
 
     internal void EmptyLibrary()
@@ -109,6 +112,9 @@ public sealed partial class Library
         prefs.Folders = [];
         prefs.SmartLists = [];
         prefs.Shelves = [];
+        prefs.TitleGroups = [];
+        prefs.Wishes = [];
+        prefs.Followed = [];
         prefs.PinnedFolders = [];
         prefs.Tags = new();
         Restore(new CollectionArchive(1, [], prefs, Paths.Captions));

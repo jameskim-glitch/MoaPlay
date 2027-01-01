@@ -62,7 +62,8 @@ public partial class Shell
             if (browse != "" || Db.Items.Count == 0) return;
             selectingCaptions = true;
         }
-        ShowPage(false);
+        if (Pref.TitleGroups.Count != 0) Refresh(false);
+        else ShowPage(false);
     }
 
     internal bool CaptionShortcut(Key key, ModifierKeys modifiers)
@@ -195,7 +196,8 @@ public partial class Shell
                 options.Power is { Touched: true } power ? power.Choice : null);
             if (count == 0) { Toast("추가할 수 있는 영상이 없습니다."); return; }
             ResetCaptionSelection();
-            ShowPage(false);
+            if (Pref.TitleGroups.Count != 0) Refresh(false);
+            else ShowPage(false);
             ShowCaptionQueue();
         }
         catch (Exception ex)

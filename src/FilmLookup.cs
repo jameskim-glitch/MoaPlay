@@ -6,7 +6,7 @@ internal sealed record FilmSnapshot(FilmEntry[] Rows, DateTime Oldest, int Store
     public int Unique => Rows.DistinctBy(f => f.Id).Count();
 }
 
-internal sealed class FilmLookup(IFilmSource source, FilmCache cache)
+internal sealed class FilmLookup(IFilmSource source, FilmCache cache, Action<FilmShelf>? verified = null)
 {
     // Treat all pages for a single ID as a unit. On interrupted refresh, keep the last verified
     // snapshot. New actors may show partial results in the open window, but don't persist them.
@@ -33,7 +33,11 @@ internal sealed class FilmLookup(IFilmSource source, FilmCache cache)
                 ct.ThrowIfCancellationRequested();
                 var existing = await Task.Run(() => cache.ListFor(id), ct);
                 if (existing != null)
+                {
+                    ct.ThrowIfCancellationRequested();
                     current[id] = existing;
+                    verified?.Invoke(existing);
+                }
             }
             ct.ThrowIfCancellationRequested();
             var pending = ids.Where(id => refresh || !current.TryGetValue(id, out var shelf) || !shelf.Fresh).ToArray();
@@ -81,6 +85,7 @@ internal sealed class FilmLookup(IFilmSource source, FilmCache cache)
                 await Task.Run(() => cache.Store(complete, ct), ct);
                 ct.ThrowIfCancellationRequested();
                 current[actor] = complete;
+                verified?.Invoke(complete);
                 partial.Remove(actor);
                 updates++;
                 if (actor != pending[^1])

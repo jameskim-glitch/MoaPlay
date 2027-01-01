@@ -21,9 +21,10 @@ internal sealed class SceneFrame : Grid
     bool finished;
     internal SceneFrame(Movie movie, SceneMark item, CancellationToken lifetime, Action<bool>? report = null, bool small = false)
     {
-        path = movie.FilePath;
+        path = movie.NeedsFileCheck || movie.DetachedFrom != null ? "" : movie.FilePath;
         mark = item;
         this.lifetime = lifetime;
+        if (path == "") { finished = true; status.Text = "파일 연결 확인"; }
         this.report = report;
         Background = Paint("#10161E");
         ClipToBounds = true;
@@ -131,7 +132,7 @@ internal sealed class BookmarkTile : Border
         AutomationProperties.SetName(this, $"{mark.Name}   {mark.Range}   {movie.DisplayTitle}");
         Frame = body.Put(new SceneFrame(movie, mark, lifetime, missing =>
         {
-            if (movie.Unavailable == missing || movie.FilePath != path || !ReferenceEquals(owner.Db.FindMovie(movie.Key), movie))
+            if (movie.NeedsFileCheck || movie.DetachedFrom != null || movie.Unavailable == missing || movie.FilePath != path || !ReferenceEquals(owner.Db.FindMovie(movie.Key), movie))
                 return;
             movie.Unavailable = missing;
             try { owner.Db.Save(movie); }

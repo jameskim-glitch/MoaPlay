@@ -74,6 +74,31 @@ public partial class App : Application
                 UiAudit.AutomationRun(this);
                 return;
             }
+            if (e.Args.Contains("--queue-check"))
+            {
+                UiAudit.QueueRun(this);
+                return;
+            }
+            if (e.Args.Contains("--changes-check"))
+            {
+                UiAudit.ChangesRun(this);
+                return;
+            }
+            if (e.Args.Contains("--folders-check"))
+            {
+                UiAudit.FoldersRun(this);
+                return;
+            }
+            if (e.Args.Contains("--groups-check"))
+            {
+                UiAudit.GroupsRun(this);
+                return;
+            }
+            if (e.Args.Contains("--watchlist-check"))
+            {
+                UiAudit.WatchListRun(this);
+                return;
+            }
             if (e.Args.Contains("--organize-check"))
             {
                 UiAudit.OrganizeRun(this);

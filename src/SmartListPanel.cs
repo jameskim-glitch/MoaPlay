@@ -7,7 +7,7 @@ namespace MoaPlay;
 public partial class Shell
 {
     static readonly string[] Scopes = ["전체 영상", "이어보기", "안 본 영상", "즐겨찾기", "자막 있는 영상",
-        "별점 준 영상", "자막 없는 영상", "연결 끊긴 영상", "북마크", "시청 완료"];
+        "별점 준 영상", "자막 없는 영상", "연결 끊긴 영상", "북마크", "시청 완료", "최근 추가 · 30일"];
     internal SmartList? activeSmart;
     string shelfId = "";
     string[]? tagSources;

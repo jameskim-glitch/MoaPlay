@@ -59,7 +59,7 @@ internal sealed record CaptionRequest(string Key, string PathName, long Size, lo
         };
     }
 
-    internal bool Matches(Movie m) => Key == m.Key && PathName == m.FilePath &&
+    internal bool Matches(Movie m) => !m.NeedsFileCheck && m.DetachedFrom == null && Key == m.Key && PathName == m.FilePath &&
         (Options.TranslateOnly || (Size <= 0 || m.Size <= 0 || Size == m.Size) && (Stamp <= 0 || m.Stamp <= 0 || Stamp == m.Stamp));
     internal static bool HasSource(Movie m, string path) => path == m.Subtitle ||
         m.Tracks.Any(t => t.File == path || t.SourceFile == path);

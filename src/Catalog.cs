@@ -14,6 +14,8 @@ public partial class Shell
     {
         if (!ready || closing || MaintenanceActive || RestartRequired)
             return;
+        if (!ReferenceEquals(watching, Db.LocalFolders)) { ResetFolderFeed(); WatchBadge(); }
+        QueueStatus();
         searchDelay.Stop();
         if (reset)
             page = 0;
@@ -53,6 +55,7 @@ public partial class Shell
             btn.Background = Paint(name == browse ? Deep : "Transparent");
         string title = pages.TryGetValue(Scope, out var activePage) ? activePage.Text.Text : "전체 영상";
         heading.Text = browse == "" ? title : browse;
+        if (browse == "" && Scope == Section.Inbox) heading.Text = "최근 추가 · 30일";
         if (activeSmart != null) heading.Text = "스마트 재생목록";
         chipList.Children.Clear();
         void Chip(string label, Action reset)
@@ -180,7 +183,7 @@ public partial class Shell
         if (!okay || min > max)
         {
             TearDownPage();
-            VisibleItems = [];
+            CardItems = VisibleItems = [];
             UpdateCaptionSelection();
             subtitle.Text = "";
             paginator.ShowIf(false);
@@ -192,10 +195,20 @@ public partial class Shell
             VisibleBookmarks = filter.ApplyBookmarks(Db.Items, out VisibleItems);
         else
             VisibleItems = filter.Apply(Db.Items);
+        CardItems = FoldCards ? Db.FoldGroups(VisibleItems) : VisibleItems;
+        if (!selectingCaptions && Scope is not (Section.Bookmarks or Section.Offline) && activeSmart == null && shelfId == "" &&
+            Pref.TitleGroups.Count > 0 && VisibleItems.Any(m => Db.GroupFor(m.Key) != null))
+            chipList.Put(Btn(FoldCards ? "파일별 보기" : "작품별 보기", () =>
+            {
+                Pref.CollapseGroups = !Pref.CollapseGroups;
+                Db.SaveSettings();
+                Refresh();
+            }, "active", null, 30).Space(0, 0, 7, 4));
+        chips.ShowIf(chipList.Children.Count > 0);
         page = Math.Clamp(page, 0, PageCount - 1);
         subtitle.Text = Scope == Section.Bookmarks
             ? $"장면 {ResultCount:N0}개  ·  영상 {VisibleItems.Count:N0}개"
-            : $"{VisibleItems.Count:N0}개";
+            : CardItems.Count != VisibleItems.Count ? $"{CardItems.Count:N0}작품  ·  파일 {VisibleItems.Count:N0}개" : $"{VisibleItems.Count:N0}개";
         ShowPage(reset);
     }
     void TearDownPage()
@@ -249,6 +262,7 @@ public partial class Shell
                     Section.Captioned => "재생 화면에서 자막을 만들거나 SRT 파일을 열 수 있습니다.",
                     Section.Unwatched => "새 영상 파일을 추가하면 여기에 나타납니다.",
                     Section.Offline => "모든 영상이 연결되어 있습니다.",
+                    Section.Inbox => "최근 30일 동안 추가한 영상이 없습니다.",
                     _ => "라이브러리에서 영상을 찾아보세요."
                 };
                 MessagePanel(Scope == Section.Bookmarks ? "저장한 북마크가 없습니다" : "표시할 영상이 없습니다", text, false);
@@ -262,7 +276,7 @@ public partial class Shell
                 CaptionTile(Tiles.Put(new BookmarkTile(this, entry, Pref.List, token)), entry.Movie);
         }
         else
-            foreach (var m in VisibleItems.Skip(first).Take(PageSize))
+            foreach (var m in CardItems.Skip(first).Take(PageSize))
                 CaptionTile(Tiles.Put(new VideoTile(this, m, Pref.List, token)), m);
         if (selectingCaptions) UpdateCaptionSelection();
         FitTiles();
