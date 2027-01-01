@@ -73,10 +73,11 @@ public partial class Shell
         {
             var ct = feed.Token;
             var before = Db.WatchSnapshot();
+            var ignored = Db.Exclusions;
             var visible = CardItems.Skip(page * PageSize).Take(PageSize).Select(m => m.FilePath)
                 .Concat(VisibleBookmarks.Skip(page * PageSize).Take(PageSize).Select(x => x.Movie.FilePath)).ToArray();
             bool playing = PlayerWindow?.engine is { Loaded: true, Paused: false };
-            var delta = await Task.Run(() => feed.Read(before, ct, visible, playing), ct);
+            var delta = await Task.Run(() => feed.Read(before, ct, visible, playing, ignored), ct);
             if (feed == folderFeed && !ct.IsCancellationRequested && !closing) await PrimeRuleHeaders(delta.Ready, ct);
             if (feed != folderFeed || ct.IsCancellationRequested || closing) return;
             if (DelayImport || before.Length != Db.Items.Count(m => m.DetachedFrom == null) ||
@@ -112,6 +113,7 @@ public partial class Shell
     internal void ApplyFolderDelta(FolderDelta delta)
     {
         var ready = delta.Ready;
+        Db.FilterScan(ready);
         var paths = Db.Items.ToDictionary(m => m.FilePath, StringComparer.OrdinalIgnoreCase);
         var playing = PlayerWindow?.Movie.Key;
         var pending = Db.PendingCaptions().Select(r => r.Key).ToHashSet();

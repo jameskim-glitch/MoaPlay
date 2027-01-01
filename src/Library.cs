@@ -573,6 +573,8 @@ public sealed partial class Library : IDisposable
         var updates = new Dictionary<string, Movie>(StringComparer.OrdinalIgnoreCase);
         var positions = Items.Select((m, i) => (m.Key, i)).ToDictionary(p => p.Key, p => p.i);
         int added = 0, exist = 0;
+        var ignored = Exclusions;
+        bool forgetExclusion = false;
         using var tx = db.BeginTransaction();
         foreach (var v in incoming)
         {
@@ -591,9 +593,15 @@ public sealed partial class Library : IDisposable
                 updates[v.FilePath] = v;
                 added++;
             }
+            if (ignored.Has(v.FilePath))
+            {
+                DeleteLocal(ExcludedArea, name: ScanExclusion.For(v.FilePath), tx: tx);
+                forgetExclusion = true;
+            }
             Save(updates[v.FilePath], tx);
         }
         tx.Commit();
+        if (forgetExclusion) exclusions = null;
         foreach (var (key, v) in updates)
         {
             if (map.TryGetValue(key, out var old))
@@ -695,7 +703,9 @@ public sealed partial class Library : IDisposable
         ActorsIndex.Invalidate();
         v.InvalidateCover();
     }
-    public void Restore(CollectionArchive data)
+    public void Restore(CollectionArchive data) => Restore(data, false);
+
+    void Restore(CollectionArchive data, bool preserveExclusions)
     {
         data.People.Check();
         _ = new TranslationTerms(data.Settings.TranslationTerms);
@@ -716,6 +726,7 @@ public sealed partial class Library : IDisposable
         cmd.CommandText = "DELETE FROM workspace_data WHERE movie<>'' AND movie NOT IN (SELECT k FROM items)";
         cmd.ExecuteNonQuery();
         ClearQueue(tx);
+        if (!preserveExclusions) DeleteLocal(ExcludedArea, tx: tx);
         DeleteLocal("folder-status", tx: tx);
         DeleteLocal("release-interval", tx: tx);
         DeleteLocal("actor-releases", tx: tx);
@@ -725,6 +736,8 @@ public sealed partial class Library : IDisposable
         cmd.ExecuteNonQuery();
         tx.Commit();
         QueueForgotten();
+        exclusions = null;
+        fileIndex.Clear();
         CoverCache.Clear();
         Items.Clear();
         Items.AddRange(data.Movies);

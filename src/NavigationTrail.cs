@@ -9,7 +9,7 @@ namespace MoaPlay;
 // Do not persist browsing history. Keep film IDs, never references to mutable
 // records from before a rescan, and drop a branch as soon as the user diverges.
 internal sealed record BrowseLocation(Filter Criteria, string Index, string? List, string Minimum, string Maximum, bool PinnedFolders, HealthFilter? Health);
-internal sealed record BrowseVisit(BrowseLocation Location, int Page, double Offset, bool Panel, bool Selecting, string? Anchor,
+internal sealed record BrowseVisit(BrowseLocation Location, int Page, double Offset, bool Panel, bool Selecting, bool Removing, string? Anchor,
     string[] Selection, string[] Folders, bool Rows, bool Fold);
 
 public partial class Shell
@@ -82,7 +82,7 @@ public partial class Shell
         priorVisit.IsEnabled = laterVisit.IsEnabled = false;
     }
 
-    BrowseVisit Snapshot(BrowseLocation current) => new(current, page, Scroller.VerticalOffset, lastPanel, selectingCaptions, anchor,
+    BrowseVisit Snapshot(BrowseLocation current) => new(current, page, Scroller.VerticalOffset, lastPanel, selectingCaptions, selectingForRemoval, anchor,
         captionSelection.ToArray(), current.Index == "폴더" ? openFolders.ToArray() : [], Pref.List, Pref.CollapseGroups);
     static void PushVisit(List<BrowseVisit> stack, BrowseVisit visit)
     {
@@ -144,6 +144,7 @@ public partial class Shell
             Pref.List = visit.Rows;
             Pref.CollapseGroups = visit.Fold;
             selectingCaptions = visit.Selecting;
+            selectingForRemoval = visit.Removing;
             captionSelection.Clear();
             captionSelection.UnionWith(visit.Selection.Where(k => Db.FindMovie(k) != null));
             anchor = visit.Anchor != null && Db.FindMovie(visit.Anchor) != null ? visit.Anchor : null;

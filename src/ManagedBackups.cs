@@ -103,7 +103,7 @@ public sealed partial class Library
         var pref = Settings.Snapshot();
         pref.Wishes = [];
         pref.Followed = [];
-        Restore(new CollectionArchive(1, clean, pref, Paths.Captions) { People = keep });
+        Restore(new CollectionArchive(1, clean, pref, Paths.Captions) { People = keep }, preserveExclusions: true);
     }
 
     internal void EmptyLibrary()

@@ -149,7 +149,7 @@ internal sealed class FolderFeed(FolderPolicy policy) : IDisposable
                 Environment.TickCount64 + 30000 : long.MaxValue;
     }
 
-    internal async Task<FolderDelta> Read(FolderFile[] existing, CancellationToken ct, string[]? visible = null, bool playing = false)
+    internal async Task<FolderDelta> Read(FolderFile[] existing, CancellationToken ct, string[]? visible = null, bool playing = false, ScanExclusions? omitted = null)
     {
         Interlocked.Exchange(ref dirty, 0);
         bool full = Environment.TickCount64 >= Volatile.Read(ref nextCheck) || Volatile.Read(ref repairs) != 0;
@@ -214,7 +214,7 @@ internal sealed class FolderFeed(FolderPolicy policy) : IDisposable
                     index[dir]++;
                     if (f.Length == 0) { skipped++; continue; }
                     var before = old.GetValueOrDefault(f.FullName);
-                    if (before?.Held == true) continue;
+                    if (before?.Held == true || before == null && omitted?.Skips(f.FullName, f.Length, f.LastWriteTimeUtc.Ticks) == true) continue;
                     bool changed = before == null || before.Lost || before.Bytes != f.Length || before.Stamp != f.LastWriteTimeUtc.Ticks;
                     if (!changed && before!.Sample != null && (verify || touched.Contains(f.FullName)))
                     {

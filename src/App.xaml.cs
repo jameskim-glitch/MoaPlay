@@ -129,6 +129,11 @@ public partial class App : Application
                 UiAudit.SplitRun(this);
                 return;
             }
+            if (e.Args.Contains("--removal-check"))
+            {
+                UiAudit.RemovalRun(this);
+                return;
+            }
             if (e.Args.Contains("--groups-check"))
             {
                 UiAudit.GroupsRun(this);

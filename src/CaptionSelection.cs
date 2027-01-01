@@ -16,7 +16,11 @@ public partial class Shell
     readonly HashSet<string> captionSelection = new(StringComparer.Ordinal);
     readonly List<(Movie Movie, Button Overlay, Border Border, Border Check)> selectionBadges = [];
     string? anchor;
-    bool selectingCaptions;
+    bool selectingCaptions, selectingForRemoval;
+    readonly Button removeMany = ActionBtn("trash", "일괄 삭제", null, "danger");
+    readonly Button reviewRemoval = Btn("삭제 검토", null, "danger", null, 34);
+    readonly Button selectPage = Btn("이 페이지", null, "ghost", null, 33);
+    readonly Button noCaptions = Btn("자막 없음", null, "ghost", null, 33);
     internal bool SelectingCaptions => selectingCaptions;
     internal int SelectedCount => captionSelection.Count;
 
@@ -27,6 +31,16 @@ public partial class Shell
         batchMode.Hint("여러 영상의 자동 자막 만들기와 한국어 번역   Ctrl+Shift+C");
         AutomationProperties.SetName(batchMode, "일괄 자막");
         batchMode.Click += (_, _) => ToggleCaptionSelection();
+        removeMany.Click += (_, _) => ChooseRemoval();
+        removeMany.Hint("영상 선택 후 목록에서만 제거, 연결 끊긴 항목 정리 또는 원본 휴지통 이동");
+        AutomationProperties.SetName(removeMany, "일괄 삭제");
+        reviewRemoval.Click += (_, _) => ReviewSelected();
+        selectPage.Click += (_, _) =>
+        {
+            foreach (var m in CardItems.Skip(page * PageSize).Take(PageSize)) captionSelection.Add(m.Key);
+            anchor = null;
+            UpdateCaptionSelection();
+        };
         var row = GridOf("* a a a a a");
         selectionPanel.Child = row;
         parent.Put(selectionPanel.Space(0, 12), 0, 1);
@@ -34,8 +48,9 @@ public partial class Shell
         row.Put(selectionTotal.Space(7, 0, 5));
         row.Put(Btn("결과 전체", () => SelectResults(false), "ghost", null, 33)
             .Hint("현재 검색 결과의 모든 페이지 선택   Ctrl+A"), 1);
-        row.Put(Btn("자막 없음", () => SelectResults(true), "ghost", null, 33)
-            .Hint("현재 검색 결과에서 자막이 연결되지 않은 영상만 선택"), 2);
+        noCaptions.Click += (_, _) => SelectResults(true);
+        row.Put(noCaptions.Hint("현재 검색 결과에서 자막이 연결되지 않은 영상만 선택"), 2);
+        row.Put(selectPage.Hint("현재 페이지의 영상을 선택에 추가"), 2);
         row.Put(Btn("선택 해제", () =>
         {
             captionSelection.Clear();
@@ -43,24 +58,26 @@ public partial class Shell
             UpdateCaptionSelection();
         }, "ghost", null, 33), 3);
         row.Put(configureBatch.Space(6, 0, 3), 4);
+        row.Put(reviewRemoval.Space(6, 0, 3), 4);
         configureBatch.Click += (_, _) => ConfigureCaptionBatch();
-        row.Put(IconBtn("x", "선택 모드 닫기   Esc", () => ToggleCaptionSelection(), 32), 5);
+        row.Put(IconBtn("x", "선택 모드 닫기   Esc", () => ToggleCaptionSelection(close: true), 32), 5);
     }
 
     void ResetCaptionSelection()
     {
-        selectingCaptions = false;
+        selectingCaptions = selectingForRemoval = false;
         anchor = null;
         captionSelection.Clear();
     }
 
-    internal void ToggleCaptionSelection()
+    internal void ToggleCaptionSelection(bool removal = false, bool close = false)
     {
-        if (selectingCaptions) ResetCaptionSelection();
+        if (close || selectingCaptions && selectingForRemoval == removal) ResetCaptionSelection();
         else
         {
             if (browse != "" || Db.Items.Count == 0) return;
             selectingCaptions = true;
+            selectingForRemoval = removal;
         }
         if (Pref.TitleGroups.Count != 0) Refresh(false);
         else ShowPage(false);
@@ -75,7 +92,7 @@ public partial class Shell
             return true;
         }
         if (!selectingCaptions) return false;
-        if (key == Key.Escape) { ToggleCaptionSelection(); return true; }
+        if (key == Key.Escape) { ToggleCaptionSelection(close: true); return true; }
         if (key == Key.A && modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox)
         {
             SelectResults(false);
@@ -115,16 +132,26 @@ public partial class Shell
 
     void UpdateCaptionSelection()
     {
-        if (Db.Items.Count == 0) ResetCaptionSelection();
+        if (Db.Items.Count == 0 || selectingForRemoval && Scope == Section.Bookmarks) ResetCaptionSelection();
         bool films = browse == "" && Db.Items.Count > 0;
         batchMode.ShowIf(films);
+        removeMany.ShowIf(films && Scope != Section.Bookmarks);
         selectionPanel.ShowIf(films && selectingCaptions);
-        batchMode.Background = Paint(selectingCaptions ? "#295A50" : Deep);
+        batchMode.Background = Paint(selectingCaptions && !selectingForRemoval ? "#295A50" : Deep);
         if (!selectingCaptions) return;
         captionSelection.RemoveWhere(k => Db.FindMovie(k) == null);
         int n = SelectedCount, outside = n == 0 ? 0 : n - VisibleItems.Count(m => captionSelection.Contains(m.Key));
-        selectionTotal.Text = n == 0 ? "영상을 선택하세요" :
-            $"{n:N0}개 선택" + (outside > 0 ? $"  ·  다른 결과 {outside:N0}개" : "");
+        configureBatch.ShowIf(!selectingForRemoval);
+        noCaptions.ShowIf(!selectingForRemoval);
+        reviewRemoval.ShowIf(selectingForRemoval);
+        selectPage.ShowIf(selectingForRemoval);
+        reviewRemoval.IsEnabled = n > outside;
+        selectionPanel.Background = Paint(selectingForRemoval ? "#281F26" : "#182928");
+        selectionPanel.BorderBrush = Paint(selectingForRemoval ? "#5A353D" : "#2D5149");
+        selectionTotal.Foreground = Paint(selectingForRemoval ? Rose : Green);
+        selectionTotal.Text = selectingForRemoval
+            ? n == 0 ? "삭제할 영상을 선택하세요" : $"{n - outside:N0}개 선택" + (outside > 0 ? $" · 숨김 {outside:N0}개 제외" : "")
+            : n == 0 ? "영상을 선택하세요" : $"{n:N0}개 선택" + (outside > 0 ? $"  ·  다른 결과 {outside:N0}개" : "");
         selectionTotal.Hint(selectionTotal.Text + "\nShift를 누르고 클릭하면 연속 선택합니다. 같은 영상의 북마크는 한 편으로 계산합니다.");
         configureBatch.IsEnabled = n > 0;
         foreach (var item in selectionBadges)
@@ -135,7 +162,7 @@ public partial class Shell
             item.Check.Background = Paint(selected ? Green : "#ED141B24");
             item.Check.BorderBrush = Paint(selected ? Green : "#CBDEE6EE");
             item.Check.Child.Visibility = selected ? Visibility.Visible : Visibility.Hidden;
-            AutomationProperties.SetName(item.Overlay, (selected ? "선택 해제  " : "자막 작업 선택  ") + item.Movie.DisplayTitle);
+            AutomationProperties.SetName(item.Overlay, (selected ? "선택 해제  " : selectingForRemoval ? "삭제 대상 선택  " : "자막 작업 선택  ") + item.Movie.DisplayTitle);
         }
     }
 
@@ -178,7 +205,7 @@ public partial class Shell
 
     internal void ConfigureCaptionBatch()
     {
-        if (!selectingCaptions || HasPrompt || MaintenanceActive || SelectedCount == 0) return;
+        if (!selectingCaptions || selectingForRemoval || HasPrompt || MaintenanceActive || SelectedCount == 0) return;
         if (importing != null) { Toast("영상 확인을 마친 후 시작하세요."); return; }
         if (Jobs.Stopping || Jobs.Busy && !Jobs.InBatch) { Toast("현재 자막 작업을 마친 후 시작하세요."); return; }
         var chosen = VisibleItems.Where(m => captionSelection.Contains(m.Key))

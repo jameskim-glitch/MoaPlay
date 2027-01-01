@@ -211,9 +211,22 @@ public partial class Shell : FrameWindow
         historyManage.Click += (_, _) => OpenHistory(HistoryScope.Watching);
         shelfTool.Click += (_, _) => PickForShelf();
         shelfTool.Hint("현재 결과에서 골라 컬렉션이나 장면 목록에 담기");
-        titleRow.Put(Row(historyManage.Space(0, 0, 8), shelfTool.Space(0, 0, 6), bulk.Space(0, 0, 8)), 1);
+        titleRow.Put(Row(historyManage.Space(0, 0, 6), shelfTool.Space(0, 0, 4), bulk.Space(0, 0, 4), removeMany.Space(0, 0, 9)), 1);
         titleRow.Put(PeopleTools().Space(0, 0, 8), 1);
-        titleRow.Put(ActionBtn("library", "파일 추가", ChooseFiles).Space(0, 0, 8), 2);
+        var addFiles = titleRow.Put(ActionBtn("library", "파일 추가", ChooseFiles).Space(0, 0, 8), 2);
+        titleRow.SizeChanged += (_, _) =>
+        {
+            bool compact = titleRow.ActualWidth < 876;
+            foreach (var button in new[] { historyManage, shelfTool, bulk, addFiles })
+            {
+                var parts = (StackPanel)button.Content;
+                // Keep action names readable even at the 960 px minimum.
+                // Only the decorative icon disappears in the compact header.
+                parts.Children[0].ShowIf(!compact);
+                if (compact) button.Padding = new(10, 2, 10, 2);
+                else button.ClearValue(PaddingProperty);
+            }
+        };
         titleRow.Put(ActionBtn("plus", "폴더 추가", ChooseFolder, "primary"), 3);
         var searchTools = main.Put(GridOf("*", "a a a"), 0, 1);
         searchTools.Put(quickSearch.Space(0, 9), 0, 2);

@@ -11,7 +11,7 @@ namespace MoaPlay;
 // A cleanup plan contains individual files, never a directory to remove recursively.
 // Pin the exact NTFS entry while checking and deleting it. A reparse point, hard
 // link, busy file, changed export or redirected parent must not become a target.
-internal sealed class SafeRemoval : IDisposable
+internal sealed partial class SafeRemoval : IDisposable
 {
     const uint Read = 0x80000000, Delete = 0x10000, OpenExisting = 3, OpenReparsePoint = 0x00200000;
     const int Disposition = 4;

@@ -166,7 +166,10 @@ public partial class Shell
                     void ActionButton(string text, Action run) => actions.Put(Btn(text, () => Finish(run), "primary", null, 34).Space(6));
                     switch (kind)
                     {
-                        case HealthKind.Offline: ActionButton("이동 파일 복구", RecoverPaths); break;
+                        case HealthKind.Offline:
+                            ActionButton("이동 파일 복구", RecoverPaths);
+                            actions.Put(Btn("끊긴 항목 정리", () => Finish(() => OpenRemoval(films, true)), "danger", null, 34).Space(6));
+                            break;
                         case HealthKind.Changed: ActionButton("교체 확인", () => CheckReplacement(films[0])); break;
                         case HealthKind.Groups: ActionButton("묶음 후보 검토", ManageGroups); break;
                         case HealthKind.Duplicates: ActionButton("내용 비교", () => { ShowItems(); FindDuplicates(); }); break;
@@ -178,6 +181,7 @@ public partial class Shell
                             ShowItems();
                             if (PickRows(this, false, films.Where(m => !m.Unavailable).Select(m => new ShelfItem(m.Key)), true, "자막 설정") is not { } selected) return;
                             selectingCaptions = true;
+                            selectingForRemoval = false;
                             captionSelection.Clear();
                             captionSelection.UnionWith(selected.Select(s => s.Key));
                             Refresh(false);

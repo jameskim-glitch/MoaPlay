@@ -50,6 +50,7 @@ public partial class Shell
             var progress = new Progress<string>(s => { if (!ct.IsCancellationRequested && importing != null) jobInfo.Text = s; });
             var previous = Db.Items.Select(m => (m.Key, m.FilePath)).ToArray();
             var result = await Task.Run(() => Scanner.Collect(paths, ct, progress), ct);
+            if (rescan) Db.FilterScan(result.Movies);
             await PrimeRuleHeaders(result.Movies, ct);
             var missing = rescan ? await Task.Run(() => previous.Where(x => !File.Exists(x.FilePath)).Select(x => x.Key).ToHashSet(), ct) : null;
             ct.ThrowIfCancellationRequested();
